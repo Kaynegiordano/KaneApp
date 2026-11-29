@@ -1,3 +1,10 @@
+# 1.52.0 — Retrouver les médias et sous-titrer dans Montage
+
+- La bibliothèque et Montage retrouvent les médias déplacés en recherchant dans le dossier choisi. Montage signale les médias manquants avant le rendu.
+- Montage transcrit un plan audio ou vidéo en sous-titres modifiables et calés sur la timeline, avec un modèle Whisper GGML local et un FFmpeg qui prend en charge Whisper.
+- Le Studio reprend les réglages des créations du projet. Vidéo IA vérifie les nœuds et les modèles du workflow.
+- La bibliothèque peut lire le titre et l’adresse des captures de Kane Browser envoyées avec la source.
+
 # 1.50.1 — Moteur du Studio à jour tout seul
 
 - **Le moteur du Studio se met à jour à son démarrage** : KaneApp récupère les correctifs du moteur (KaneDraw, Kane Detailer…) sur tous vos PC, sans réinstaller KaneOS. Il le fait seulement si c'est sans risque (pas de modification locale touchée, pas de nouveaux paquets Python) ; hors ligne, le moteur démarre sur sa version présente.
