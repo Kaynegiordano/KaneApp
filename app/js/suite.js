@@ -120,6 +120,21 @@
   };
   S.openProject = async id => { await S.ready; canSwitch(); await S.run('Ouverture du projet', async () => choose(await call('get', { project: id }))); };
   S.rename = async () => { const name = await inputName('Renommer le projet', S.project.name); if (name) adopt(await call('rename', { name })); };
+  S.checkMedia = async () => {
+    const project = S.project.id;
+    const missing = await call('mediaHealth', { project });
+    if (!missing.length) { KS.toast('Tous les médias de la bibliothèque sont présents.', 'ok'); return; }
+    const describe = list => h('ul', ...list.map(it => h('li', { text: it.name + (it.ambiguous ? ' · plusieurs fichiers possibles' : it.error ? ' · ' + it.error : '') })));
+    const search = await KS.modal({ title: 'Médias manquants', body: describe(missing),
+      buttons: [{ label: 'Fermer', value: false }, { label: 'Chercher dans un dossier…', value: true, primary: true }] }).done;
+    if (!search) return;
+    const directory = await N.suitePickFolder();
+    if (!directory) return;
+    const result = await call('relinkMedia', { project, directory });
+    adopt(result.project);
+    await KS.modal({ title: 'Recherche terminée', body: h('div', h('p', { text: result.restored.length + ' média(s) retrouvé(s).' }),
+      result.unresolved.length ? describe(result.unresolved) : null), buttons: [{ label: 'Fermer', primary: true }] }).done;
+  };
   S.import = async paths => {
     await S.ready; const project = S.project.id;
     const files = paths || await N.suitePick();
@@ -141,6 +156,7 @@
     thumb.getContext('2d').drawImage(canvas, 0, 0, thumb.width, thumb.height);
     let data = new Uint8Array(await (await U.blobFromCanvas(canvas)).arrayBuffer());
     if (d.genInfo) data = KS.png.writeText(data, 'parameters', d.genInfo);
+    if (d.kaneReference) data = KS.png.writeText(data, 'KaneReference', d.kaneReference);
     const snapshot = await snapshotPromise;
     const r = await call('capture', { project, name: d.name.replace(/\.[^.]+$/, '') + suffix + '.png', data, snapshot,
       thumb: new Uint8Array(await (await U.blobFromCanvas(thumb, 'image/jpeg', .8)).arrayBuffer()), source: 'edition', info: d.genInfo,
@@ -250,6 +266,13 @@
     await KS.ws.ensure('comfyui'); await KS.ws.request('comfyui', 'workflow', { workflow });
     KS.toast('Workflow chargé. Choisissez une image dans la bibliothèque pour son entrée.', 'ok', 4500);
   };
+  S.checkWorkflow = async () => {
+    await KS.ws.ensure('comfyui');
+    const result = await KS.ws.request('comfyui', 'preflight');
+    const body = result.issues.length ? h('ul', ...result.issues.map(text => h('li', { text })))
+      : h('p', { text: 'Les nœuds et les modèles sélectionnés sont disponibles.' });
+    await KS.modal({ title: 'Vérifier le workflow Vidéo IA', body, buttons: [{ label: 'Fermer', primary: true }] }).done;
+  };
   S.collectOutputs = async id => {
     if (S.tasks.some(t => t.external === id && t.phase === 'running')) throw new Error('Attendez la fin du traitement avant de récupérer les résultats');
     const project = S.project.id;
@@ -304,6 +327,7 @@
     count.addEventListener('change', () => { KS.prefs.libraryCount = +count.value; KS.prefs.save(); extra = 0; fill(); });
     const detail = h('aside.suite-detail');
     container.replaceChildren(h('div.suite-library-head', h('b', { text: 'Bibliothèque du projet' }), h('span', { text: S.project.items.length + ' média(s)' }), h('div.spacer'),
+      action('Vérifier les médias…', S.checkMedia, '.small'),
       action('Importer…', () => S.import(), '.small', false, 'folder-open'), container === drawer ? ui.iconBtn('close', 'Fermer la bibliothèque', () => drawer.hidden = true) : null),
       h('div.suite-library-tools', input, type, count), h('div.suite-library-body', h('div.suite-media-scroll', grid), detail));
     fill(); renderDetails(detail);
@@ -321,11 +345,26 @@
       action('Mettre à jour un média du montage…', () => S.replaceVideo(it), '.small'),
       h('div.suite-detail-sep'),
       action('Transformer dans le Studio', () => S.toStudio(it, 'img2img'), '.small', !image),
+      it.source === 'studio' && it.info ? action('Reprendre les réglages du Studio', () => KS.studioApi.restoreCreation(it.info), '.small') : null,
       action('Retoucher une zone', () => S.toStudio(it, 'inpaint'), '.small', !image),
       action('Faire une vidéo IA', () => S.toComfy(it), '.small', !image),
       action('Afficher le fichier', () => N.showInFolder(it.path), '.small'));
     if (it.parent) { const parent = S.project.items.find(x => x.id === it.parent); if (parent) el.append(action('Voir la version précédente', () => { S.selected = parent.id; render(); }, '.small')); }
     if (it.info) el.append(h('details.suite-parameters', h('summary', { text: 'Paramètres de génération' }), h('pre', { text: it.info })));
+    if (/\.png$/i.test(it.path) && it.size <= 30 * 1024 ** 2) {
+      el.append(action('Lire la référence Web', async () => {
+        const f = await N.readFile(it.path);
+        if (f.error) throw new Error(f.error);
+        const data = new Uint8Array(f.data);
+        if (!KS.png.hasText(data, 'KaneReference')) { KS.toast('Ce PNG ne contient pas de référence Web.', 'info'); return; }
+        const text = (await KS.png.readText(data)).KaneReference;
+        if (!text || text.length > 5000) throw new Error('Référence Web illisible.');
+        const ref = JSON.parse(text), url = new URL(ref.url);
+        if (!['http:', 'https:'].includes(url.protocol)) throw new Error('Adresse Web non reconnue.');
+        await KS.modal({ title: 'Référence Web', body: h('div', h('p', { text: ref.titre || '' }),
+          h('input.field', { value: url.href, readOnly: true, 'aria-label': 'Adresse de la page' })), buttons: [{ label: 'Fermer', primary: true }] }).done;
+      }, '.small'));
+    }
   }
   function render() {
     if (!home || !S.project) return;
@@ -340,7 +379,8 @@
         pipeline('03', 'Animer', p.animation ? 'Reprenez les mouvements du projet.' : 'Donnez du mouvement à une illustration.', 'play', () => S.resumeAnimation()),
         pipeline('04', 'Monter', 'Assemblez les séquences et le son.', 'layers', () => S.openVideo())),
       list = h('section.suite-library'),
-      h('footer.suite-home-footer', h('span', { text: 'Les médias importés et leurs versions sont copiés dans ce projet. Les générations du Studio y sont archivées.' }), action('Vidéo IA · ComfyUI', () => KS.ws.go('comfyui'), '.small'))));
+      h('footer.suite-home-footer', h('span', { text: 'Les médias importés et leurs versions sont copiés dans ce projet. Les générations du Studio y sont archivées.' }), action('Vidéo IA · ComfyUI', () => KS.ws.go('comfyui'), '.small'),
+        action('Vérifier le workflow…', S.checkWorkflow, '.small'))));
     if (KS.prefs.showLibrary === true) renderLibrary(list); // masquée par défaut : rien à préparer
     if (!drawer.hidden) renderLibrary(drawer);
     KS.ws?.sync(); renderTasks();

@@ -2,6 +2,7 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
+const { findFiles, isFile } = require('./kaneclip/media-relink.cjs');
 const MEDIA = /\.(png|jpe?g|webp|gif|bmp|avif|mp4|webm|mov|mkv|m4v|mp3|wav|flac|ogg|m4a)$/i;
 const idOK = s => typeof s === 'string' && /^[a-zA-Z0-9-]{1,80}$/.test(s);
 const title = s => String(s || 'Sans titre').trim().slice(0, 120) || 'Sans titre';
@@ -96,6 +97,30 @@ module.exports = function createStore(root) {
         const statuses = [];
         for (const it of p.items) { try { await fs.access(resolve(p, it.file)); statuses.push({ id: it.id, exists: true }); } catch { statuses.push({ id: it.id, exists: false }); } }
         return statuses;
+      }
+      if (op === 'mediaHealth' || op === 'relinkMedia') {
+        const missing = [];
+        for (const it of p.items) {
+          const media = resolve(p, it.file);
+          if (!await isFile(media)) missing.push({ id: it.id, path: media, size: it.size });
+          if (it.snapshot && !await isFile(resolve(p, it.snapshot))) {
+            missing.push({ id: it.id + '-calques', path: resolve(p, it.snapshot) });
+          }
+        }
+        if (op === 'mediaHealth') return missing.map(file => ({ id: file.id, name: path.basename(file.path) }));
+        const candidates = await findFiles(o.directory, missing);
+        const restored = [], unresolved = [];
+        for (const [i, result] of candidates.entries()) {
+          if (!result.match) { unresolved.push(result); continue; }
+          await fs.mkdir(path.dirname(missing[i].path), { recursive: true });
+          try {
+            await fs.copyFile(result.match, missing[i].path, require('node:fs').constants.COPYFILE_EXCL);
+            restored.push(result);
+          } catch {
+            unresolved.push({ ...result, error: 'Copie impossible' });
+          }
+        }
+        return { project: publicProject(p), restored, unresolved };
       }
       throw new Error('Commande de projet inconnue');
     }); },

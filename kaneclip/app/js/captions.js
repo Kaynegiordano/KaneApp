@@ -34,6 +34,44 @@
     if(!paths.length)return;
     try{const file=await KC.native.readText(paths[0]);if(!file.ok)throw new Error(file.error);const cues=C.parse(file.text);C.add(cues);KC.dock.show('captions');KC.toast(cues.length+' sous-titres importés et intégrés à l’image.', 'ok');}catch(e){KC.toast(e.message,'err',6000);}
   };
+  C.transcribe = async () => {
+    const native = KC.native;
+    if (!native.transcribe) return;
+    const selected = KC.sel.list();
+    const audio = selected.filter(e => P.kindOf(e) === 'audio' && P.media(e.media));
+    const video = selected.filter(e => P.kindOf(e) === 'video' && P.media(e.media)?.kind === 'video');
+    const clips = audio.length ? audio : video;
+    if (clips.length !== 1) return KC.toast('Sélectionnez un plan audio ou vidéo à transcrire.', 'info');
+    const clip = clips[0], source = P.media(clip.media);
+    const speed = clip.speed, offset = clip.offset, position = clip.start, length = clip.length;
+    if (clip.reverse || !Number.isFinite(source.duration) || !(speed > 0) || offset < 0 || offset + length * speed > source.duration + .05) {
+      return KC.toast('Sélectionnez un plan lu à l’endroit, sans répétition du média.', 'info');
+    }
+    const project = KC.project, sourcePath = source.path;
+    try {
+      const [model] = await native.openDialog({ title: 'Choisir un modèle Whisper local', multi: false,
+        filters: [{ name: 'Modèle Whisper GGML', extensions: ['bin'] }] });
+      if (!model) return;
+      const status = KC.h('p', { text: 'Transcription locale en cours…' });
+      const wait = KC.modal({ title: 'Transcrire le plan', body: status, buttons: [{ label: 'Annuler', value: false }] });
+      let finished = false, result;
+      wait.done.then(() => { if (!finished) native.transcribeCancel(); });
+      try { result = await native.transcribe({ media: sourcePath, model, start: offset, duration: length * speed }); }
+      finally { finished = true; wait.close(); }
+      if (!result.ok) throw new Error(result.error);
+      if (!result.text) return KC.toast('Aucune parole détectée.', 'info');
+      if (KC.project !== project || P.event(clip.id) !== clip || source.path !== sourcePath
+          || [clip.start, clip.length, clip.offset, clip.speed].some((v, i) => v !== [position, length, offset, speed][i])) {
+        throw new Error('Le plan a changé pendant la transcription. Relancez la commande.');
+      }
+      const cues = C.parse(result.text).map(c => ({ text: c.text,
+        start: position + c.start / speed, end: position + Math.min(length, c.end / speed)
+      })).filter(c => c.end > c.start);
+      if (!cues.length) return KC.toast('Aucune parole détectée sur la plage du plan.', 'info');
+      C.add(cues); KC.dock.show('captions');
+      KC.toast(cues.length + ' sous-titres ajoutés.', 'ok');
+    } catch (e) { KC.toast(e.message, 'err', 6000); }
+  };
   C.export=async()=>{
     if(!C.list().some(e=>String(e.gen.text||'').trim()))return KC.toast('Aucun sous-titre non vide dans ce montage.','info');
     const path=await KC.native.saveDialog({title:'Exporter les sous-titres SRT',defaultPath:(await KC.native.defaultDir('Sous-titres'))+'\\Sous-titres.srt',filters:[{name:'Sous-titres SubRip',extensions:['srt']}]});
@@ -45,7 +83,7 @@
     const button=(label,fn)=>{const b=h('button.btn.small',{text:label});b.addEventListener('click',fn);return b;};
     const list=h('div.caption-list');
     const search=h('input.field#caption-search',{placeholder:'Rechercher dans les sous-titres…','aria-label':'Rechercher dans les sous-titres'});
-    page.append(h('div.page-bar',button('Importer SRT',C.import),button('Exporter SRT',C.export),button('+ Au curseur',()=>{
+    page.append(h('div.page-bar',button('Importer SRT',C.import),button('Exporter SRT',C.export),KC.native?.transcribe ? button('Transcrire le plan…',C.transcribe) : null,button('+ Au curseur',()=>{
       const lp=KC.project.loop,start=lp.out>lp.in?lp.in:KC.engine.time,end=lp.out>lp.in?lp.out:start+2;
       C.add([{start,end,text:'Nouveau sous-titre'}]);
     })),h('div.caption-note',{text:'Textes intégrés au rendu vidéo. SRT séparé exportable. Cliquez un timecode pour relire le passage.'}));

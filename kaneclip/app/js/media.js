@@ -215,6 +215,49 @@
     KC.emit('media-source-changed', m);
   };
 
+  M.missing = async (items = KC.project.media) => {
+    const missing = [];
+    for (const media of items) if (!await N.exists(media.path)) missing.push(media);
+    return missing;
+  };
+
+  M.relinkMissing = async (missing = null) => {
+    if (!N.findMedia) return false;
+    const project = KC.project;
+    try {
+      const media = missing || await M.missing();
+      if (!media.length) { KC.toast('Tous les médias sont présents.', 'ok'); return true; }
+      const names = items => KC.h('ul', ...items.map(text => KC.h('li', { text })));
+      const pick = await KC.modal({ title: 'Médias introuvables', body: names(media.map(m => m.name)),
+        buttons: [{ label: 'Fermer' }, { label: 'Chercher dans un dossier…', value: true, primary: true }] }).done;
+      if (!pick) return false;
+      const [directory] = await N.openDialog({ title: 'Retrouver les médias dans un dossier', directory: true });
+      if (!directory) return false;
+      const results = await N.findMedia(directory, media.map(m => ({ id: m.id, path: m.path, size: m.size })));
+      const found = [], unresolved = [];
+      for (const [i, result] of results.entries()) {
+        const item = media[i];
+        if (!result.match) { unresolved.push(item.name + (result.ambiguous ? ' · plusieurs correspondances' : '')); continue; }
+        const info = await N.probe(result.match);
+        if (info.ok) found.push({ item, info, file: result.match });
+        else unresolved.push(item.name + ' · illisible');
+      }
+      if (KC.project !== project) return false;
+      if (found.length) {
+        KC.edit('Retrouver les médias déplacés', () => { for (const { item, file } of found) item.path = file; });
+        thumbCache.clear();
+        for (const { item, info } of found) {
+          M.rt.delete(item.id);
+          M.prepare(item, info);
+          KC.emit('media-source-changed', item);
+        }
+      }
+      if (unresolved.length) await KC.modal({ title: 'Médias encore introuvables', body: names(unresolved) }).done;
+      else KC.toast(found.length + ' média(s) retrouvé(s).', 'ok');
+      return !unresolved.length;
+    } catch (error) { KC.toast(error.message, 'err', 6000); return false; }
+  };
+
   M.isUsed = (m) => KC.project.events.some(e => e.media === m.id);
   M.removeUnused = () => {
     const unused = KC.project.media.filter(m => !M.isUsed(m));

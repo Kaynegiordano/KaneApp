@@ -498,6 +498,11 @@
   /* ============================================================ boîte « Rendre en tant que » */
   KC.cmd.render = async () => {
     if (!KC.project.events.length) { KC.toast('Le projet est vide : ajoutez des médias à la timeline', 'info'); return; }
+    if (N.findMedia) {
+      const used = new Set(KC.project.events.map(e => e.media));
+      const missing = await KC.media.missing(KC.project.media.filter(m => used.has(m.id)));
+      if (missing.length && !await KC.media.relinkMissing(missing)) return;
+    }
     if (E.playing) E.stop();
     await KC.busy(loadEncoders);
     const aiSt = N.aiRenderStatus ? await N.aiRenderStatus().catch(() => null) : null;

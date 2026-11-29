@@ -2663,6 +2663,28 @@
     interrupt,
     addToPrompt: async (text) => { const st = FX.t2i; st.prompt = (st.prompt ? st.prompt.replace(/\s+$/, '') + ' ' : '') + text; save(); FX.tab = 'txt2img'; await C.toggleStudio(true); if (N.forgeRefreshLoras && KS.engine && KS.engine.ready()) { await N.forgeRefreshLoras(url()); await loadCat(); } render(); },
     reloadCat: loadCat, cat: () => cat, selected: () => selItem('t2i'),
+    restoreCreation: async info => {
+      if (!info) throw new Error('Aucun paramètre de génération dans cette création.');
+      await C.toggleStudio(true);
+      if (!KS.engine?.ready()) throw new Error('Démarrez le moteur du Studio pour vérifier les modèles.');
+      if (!cat) await loadCat();
+      if (!cat) throw new Error('Le catalogue des modèles du Studio est indisponible.');
+      const saved = KS.png.parseInfo(info), p = saved.params;
+      const names = s => norm(String(s || '')).replace(/\.safetensors$/i, '').toLowerCase();
+      const checkpoint = p.Model && cat.models.find(m =>
+        (p['Model hash'] && String(m.hash || '').toLowerCase() === String(p['Model hash']).toLowerCase())
+        || names(m.title) === names(p.Model) || names(m.name) === names(p.Model));
+      const loras = [...saved.prompt.matchAll(/<lora:([^:>]+):/gi)].map(m => m[1]);
+      const missing = [...new Set(loras.filter(name => !cat.loras.some(l => names(l.name) === names(name) || names(l.alias) === names(name))))];
+      if (p.Model && !checkpoint) missing.unshift(p.Model);
+      if (missing.length) throw new Error('Modèles introuvables : ' + missing.join(', '));
+      if (checkpoint) await setOptions({ sd_model_checkpoint: checkpoint.title }, 'Checkpoint : ' + norm(checkpoint.title));
+      applyInfoTo('t2i', info);
+      const st = FX.t2i;
+      if (p.Seed && Number.isSafeInteger(Number(p.Seed))) st.seed = Number(p.Seed);
+      if (p['Variation seed'] && Number.isSafeInteger(Number(p['Variation seed']))) st.subseed = Number(p['Variation seed']);
+      FX.tab = 'txt2img'; save(); render();
+    },
     // une image venue d'un autre espace (sortie ComfyUI…) vers img2img, Inpaint, Extras ou txt2img
     sendCanvas: (canvas, info, target = 'img2img') => sendTo(target, { canvas, info: info || '', kind: 'import' }),
   };

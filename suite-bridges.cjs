@@ -183,6 +183,27 @@ module.exports = function installSuiteBridge(kind) {
         if (m.op === 'workflow') {
           if (!Array.isArray(m.workflow?.nodes)) throw new Error('Choisissez un workflow ComfyUI au format interface (.json)');
           await comfy.loadGraphData(m.workflow);
+        } else if (m.op === 'preflight') {
+          const response = await fetch('/object_info');
+          if (!response.ok) throw new Error('Catalogue de nœuds ComfyUI indisponible.');
+          const catalog = await response.json();
+          const issues = [];
+          const graph = comfy.graph.serialize();
+          for (const node of graph.nodes || []) {
+            if (String(node.type).startsWith('Missing') && !catalog[node.type]) issues.push('Nœud indisponible : ' + (node.title || node.type));
+          }
+          const prompt = (await comfy.graphToPrompt()).output;
+          for (const [id, node] of Object.entries(prompt || {})) {
+            const def = catalog[node.class_type];
+            if (!def) { issues.push('#' + id + ' · Nœud indisponible : ' + node.class_type); continue; }
+            const inputs = { ...def.input?.required, ...def.input?.optional };
+            for (const [key, choice] of Object.entries(node.inputs || {})) {
+              if (!/^(?:ckpt|unet|vae|lora|(?:clip|text_encoder)\d*|model)_name(?:\d+)?$/i.test(key) || typeof choice !== 'string') continue;
+              const available = Array.isArray(inputs[key]?.[0]) ? inputs[key][0] : inputs[key]?.[1]?.options;
+              if (Array.isArray(available) && !available.includes(choice)) issues.push('#' + id + ' · Modèle introuvable : ' + choice);
+            }
+          }
+          value = { issues };
         } else if (m.op === 'image') {
           const nodes = (comfy.graph._nodes || []).filter(n => n.type === 'LoadImage' && n.widgets?.some(w => w.name === 'image'));
           if (!nodes.length) throw new Error('Ce workflow ne contient aucun nœud LoadImage. Chargez un workflow avec une image en entrée.');

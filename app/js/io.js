@@ -59,6 +59,10 @@
     if (e === 'psd' || e === 'psb') return io.readPSD(f);
     const c = await U.canvasFromBlob(new Blob([f.data], { type: MIME[e] || 'application/octet-stream' }));
     const doc = new KS.Doc({ name: f.name, width: c.width, height: c.height });
+    if (e === 'png' && KS.png?.hasText(new Uint8Array(f.data), 'KaneReference')) {
+      const text = await KS.png.readText(new Uint8Array(f.data));
+      doc.kaneReference = String(text.KaneReference || '').slice(0, 5000);
+    }
     doc.addLayer(new KS.Layer({ name: 'Arrière-plan', canvas: c }), 0);
     doc.format = ['png', 'jpg', 'jpeg', 'webp'].includes(e) ? (e === 'jpg' ? 'jpeg' : e) : null;
     doc.history.items[0].name = 'Ouvrir';
@@ -86,6 +90,7 @@
     const thumb = io.thumbnail(doc, 160);
     return JSON.stringify({
       app: 'Kanevas', version: 2, width: doc.width, height: doc.height, guides: doc.guides, active: doc.activeIndex, thumb, layers,
+      kaneReference: doc.kaneReference || undefined,
       paths: doc.paths, alphas: doc.alphas.map(a => ({ name: a.name, png: png(a.canvas, a.id) })),
     });
   }
@@ -110,6 +115,7 @@
     const j = JSON.parse(new TextDecoder().decode(f.data));
     if (!['Kanevas', 'KaneShop'].includes(j.app)) throw new Error('Fichier KSP invalide');
     const doc = new KS.Doc({ name: f.name, width: j.width, height: j.height });
+    if (typeof j.kaneReference === 'string') doc.kaneReference = j.kaneReference.slice(0, 5000);
     const load = async src => { const img = await U.loadImage(src); const c = U.canvas(img.width, img.height); c.getContext('2d').drawImage(img, 0, 0); return c; };
     for (const l of j.layers) {
       const L = new KS.Layer({ name: l.name, kind: l.kind, canvas: l.png ? await load(l.png) : undefined, x: l.x, y: l.y, opacity: l.opacity, blend: l.blend, visible: l.visible, lockAll: l.lockAll, lockAlpha: l.lockAlpha, clip: l.clip, adjust: l.adjust, effects: l.effects, collapsed: l.collapsed, parent: null });
@@ -349,7 +355,8 @@
     const mime = fmt === 'jpg' || fmt === 'jpeg' ? 'image/jpeg' : 'image/' + fmt;
     const c = io.exportCanvas(doc, opts.scale || 1, mime === 'image/jpeg' ? '#ffffff' : null);
     const blob = await U.blobFromCanvas(c, mime, opts.quality ?? 0.92);
-    return new Uint8Array(await blob.arrayBuffer());
+    const data = new Uint8Array(await blob.arrayBuffer());
+    return fmt === 'png' && doc.kaneReference ? KS.png.writeText(data, 'KaneReference', doc.kaneReference) : data;
   };
   const fmtOfPath = p => { const e = ext(p); return e === 'jpg' || e === 'jpeg' ? 'jpeg' : e; };
   io.save = async (doc = KS.state.doc, as = false) => {

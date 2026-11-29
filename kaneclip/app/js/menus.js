@@ -20,6 +20,7 @@
       { label: 'Enregistrer sous…', key: 'Ctrl+Maj+S', action: () => C.saveProject(true) },
       '-',
       { label: 'Importer des médias…', icon: 'import', key: 'Ctrl+I', action: C.importMedia },
+      ...(KC.native.findMedia ? [{ label: 'Retrouver les médias déplacés…', icon: 'link', action: () => KC.media.relinkMissing() }] : []),
       { label: 'Rendre en tant que…', icon: 'render', key: 'Ctrl+M', action: C.render },
       '-',
       { label: 'Propriétés du projet…', icon: 'props', key: 'Alt+Entrée', action: () => KC.dialogs.projectProps() },
@@ -88,6 +89,7 @@
     ['Outils', [
       { label: 'Actions rapides…', key: 'Ctrl+K', action: () => C.quickActions() },
       { label: 'Importer des sous-titres SRT…', icon: 'text', action: () => KC.captions.import() },
+      ...(KC.native.transcribe ? [{ label: 'Transcrire le plan…', icon: 'text', action: () => KC.captions.transcribe() }] : []),
       { label: 'Exporter les sous-titres SRT…', icon: 'export', action: () => KC.captions.export() },
       '-',
       { label: 'Panoramique/Recadrage de l\'événement…', icon: 'pancrop', action: () => { const e = sel1('video'); if (e) KC.windows.panCrop(e); } },

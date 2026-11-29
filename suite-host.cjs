@@ -16,6 +16,11 @@ module.exports = function setupSuite(getWin) {
       filters: [{ name: 'Images, vidéos et audio', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'avif', 'mp4', 'webm', 'mov', 'mkv', 'm4v', 'mp3', 'wav', 'flac', 'ogg', 'm4a'] }] });
     return r.filePaths;
   });
+  ipcMain.handle('suite-pick-folder', async event => {
+    main(event);
+    const r = await dialog.showOpenDialog(getWin(), { title: 'Dossier contenant les médias déplacés', properties: ['openDirectory'] });
+    return r.canceled ? null : r.filePaths[0];
+  });
   ipcMain.handle('suite-bridge', event => {
     const win = getWin();
     if (!win || event.sender !== win.webContents || event.senderFrame === win.webContents.mainFrame) throw new Error('Cadre invalide');

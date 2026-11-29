@@ -32,6 +32,7 @@ function setup(getWin, { output, models, pythons, environment } = {}) {
   const pending = [];
   const send = (channel, payload) => { try { if (frame && !frame.isDestroyed()) frame.send(channel, payload); } catch { frame = null; } };
   const dir = path.join(__dirname, 'kaneclip');
+  let transcription = null;
   const managed = require('./managed-runtimes.cjs')(app.getPath('userData'));
   const tools = require(path.join(dir, 'media-tools.cjs'))({ app: appProxy, send, binary: () => { const value = managed.read(); return value.active ? value.media.ffmpeg : null; } });
   const ai = require(path.join(dir, 'ai-upscale.cjs'))({ app: appProxy, send, tools });
@@ -117,6 +118,19 @@ function setup(getWin, { output, models, pythons, environment } = {}) {
   H('waveform', (_e, p) => tools.waveform(p));
   H('thumbs', (_e, p, d) => tools.thumbs(p, d));
   H('job-start', (_e, job) => tools.jobStart(job));
+  H('find-media', (_e, directory, files) => require(path.join(dir, 'media-relink.cjs')).findFiles(directory, files));
+  H('transcribe', async (_e, options = {}) => {
+    if (transcription) return { ok: false, error: 'Une transcription est déjà en cours.' };
+    const controller = transcription = new AbortController();
+    try {
+      const windowsFfmpeg = process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Microsoft', 'WinGet', 'Links', 'ffmpeg.exe');
+      const script = require(path.join(dir, 'transcribe.cjs'));
+      const text = await script.transcribe({ ...options, candidates: [tools.findFfmpeg(), windowsFfmpeg, 'ffmpeg'], signal: controller.signal });
+      return { ok: true, text };
+    } catch (e) { return { ok: false, error: e.message }; }
+    finally { transcription = null; }
+  });
+  H('transcribe-cancel', () => { transcription?.abort(); });
   H('job-cancel', (_e, id) => tools.jobCancel(id));
   H('proxy-path', (_e, p) => { const q = tools.proxyPath(p); return q && fs.existsSync(q) ? q : null; });
   H('proxy-start', (_e, p, info) => tools.proxyStart(p, info));
@@ -193,7 +207,7 @@ function setup(getWin, { output, models, pythons, environment } = {}) {
   ipcMain.handle('kc-url', () => appUrl + '/index.html');
   ipcMain.handle('kc-stop', event => {
     if (event.senderFrame !== getWin()?.webContents.mainFrame) throw new Error('Réservé à KaneApp');
-    tools.cancelAll(); ai.cancelAll(); aiRender.cancelAll(); return { ok: true };
+    transcription?.abort(); tools.cancelAll(); ai.cancelAll(); aiRender.cancelAll(); return { ok: true };
   });
 }
 
