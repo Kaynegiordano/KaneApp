@@ -1,3 +1,9 @@
+# 1.52.1 — Studio IA : fiabilité, échantillonnage et mémoire
+
+- **Studio IA** : le bouton *Chercher dans l’invite* (`🔍`) réapparaît dans la barre d’outils du compositeur, le verrou GPU couvre désormais Kane Detailer et Angle 3D (plus de conflit avec Animation ou une autre génération), et la graine fixe de séance (dont la reprise depuis la bibliothèque Projet) est respectée sans bloquer les séances suivantes.
+- **Échantillonnage & PNG Info** : les méthodes masquées dans Forge ne sont plus reproposées, un échantillonneur/planificateur indisponible est signalé avant envoi (les alias sont résolus automatiquement), les étapes sont bornées dans `[1..150]`, l’import PNG reprend *Hires sampler* et *Hires schedule type*, et l’écriture PNG remplace le bloc `parameters` sans le dupliquer.
+- **Mémoire & stabilité** : libération WebGL/Three.js dans Angle 3D (et suppression de la bordure de 3 px sur *Unifier*), plafonnement des résultats en mémoire, démarrage moteur protégé contre les doublons, réarmement automatique de la jauge VRAM après veille/reset pilote, et correction de la vérification automatique des mises à jour de KaneApp au démarrage.
+
 # 1.52.0 — Retrouver les médias et sous-titrer dans Montage
 
 - La bibliothèque et Montage retrouvent les médias déplacés en recherchant dans le dossier choisi. Montage signale les médias manquants avant le rendu.
