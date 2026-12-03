@@ -272,3 +272,8 @@
 .kd-ptools { display: flex; flex-direction: column; gap: 12px; width: 260px; }
 /* KaneDraw : aperçu de l’image guide */
 .fx-kdguide { display: block; max-width: 100%; max-height: 140px; margin: 2px 0 6px; border-radius: 6px; object-fit: contain; }
+/* Audit sampling & graine verrouillée */
+.fx-sel.fx-sel-warn { border-color: var(--warn, #e59a2d); }
+.fx-warn { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px; border: 1px solid var(--warn, #e59a2d); border-radius: 6px; font-size: 11px; color: var(--text); background: color-mix(in srgb, var(--warn, #e59a2d) 12%, transparent); }
+.fx-warn button { flex-shrink: 0; }
+.fx-seed-in { width: 120px; }

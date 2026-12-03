@@ -120,39 +120,50 @@ module.exports = function services({ getWin, root, engine, managed = () => ({ ac
     log(id, done.length ? '[Kane OS] Extensions mises à jour : ' + done.join(', ') + '.' : '[Kane OS] Extensions à jour.');
   }
 
+  const starting = {};
   async function start(id) {
     const S = st[id], D = SV[id];
     if (S.state === 'ready' || S.state === 'external' || S.state === 'starting') return status(id);
-    if (await ping(id)) { S.state = adoptable(id) ? 'external' : 'error'; S.error = S.state === 'error' ? 'Une ancienne installation occupe le port. Arrêtez-la dans KaneOS avant d’ouvrir cette copie KaneApp.' : ''; S.ours = false; emit(id); return status(id); }
-    const d = D.dir();
-    if (!D.check(d)) { S.state = 'error'; S.error = D.name + ' introuvable ou incomplet : ' + d; emit(id); return status(id); }
-    if (id === 'wallpaper') startRelay();
-    S.log = []; S.error = ''; S.state = 'starting'; S.ours = true; emit(id);
-    if (id === 'comfyui') { await updateComfy(d, id); if (S.state === 'starting') { emit(id); await updateNodes(d, id); } }   // à chaque lancement, puis démarrage sur le code à jour
-    if (S.state !== 'starting') return status(id);         // arrêté pendant la mise à jour
-    const [py, args] = D.cmd(d);
-    const env = { ...environment(id), PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1', ...(D.env ? await D.env() : {}) };
-    S.forge = env.WEA_FORGE_URL || '';
-    log(id, '> ' + [py, ...args].join(' '));
-    const child = spawn(py, args, { cwd: d, windowsHide: true, env });
-    S.pid = child.pid;
-    const onData = b => String(b).split(/\r?\n|\r/).forEach(l => { if (l.trim()) log(id, l.slice(0, 400)); });
-    child.stdout.on('data', onData); child.stderr.on('data', onData);
-    child.on('exit', code => {
-      if (S.pid !== child.pid) return;
-      S.pid = null;
-      if (S.state !== 'off') { S.state = code ? 'error' : 'off'; if (code) S.error = D.name + ' s\'est arrêté (code ' + code + ')'; }
-      emit(id);
-    });
-    const t0 = Date.now();
-    const wait = async () => {
-      if (S.state !== 'starting') return;
-      if (await ping(id)) { S.state = 'ready'; emit(id); return; }
-      if (Date.now() - t0 > 600000) { S.state = 'error'; S.error = D.name + ' ne répond pas'; emit(id); return; }
-      setTimeout(wait, 400);
-    };
-    setTimeout(wait, 400);         // un port fermé répond tout de suite : sonder souvent ne coûte rien et l'atelier s'ouvre dès qu'il est prêt
-    return status(id);
+    if (starting[id]) return starting[id];
+    starting[id] = (async () => {
+      if (await ping(id)) { S.state = adoptable(id) ? 'external' : 'error'; S.error = S.state === 'error' ? 'Une ancienne installation occupe le port. Arrêtez-la dans KaneOS avant d’ouvrir cette copie KaneApp.' : ''; S.ours = false; emit(id); return status(id); }
+      const d = D.dir();
+      if (!D.check(d)) { S.state = 'error'; S.error = D.name + ' introuvable ou incomplet : ' + d; emit(id); return status(id); }
+      if (id === 'wallpaper') startRelay();
+      S.log = []; S.error = ''; S.state = 'starting'; S.ours = true; emit(id);
+      if (id === 'comfyui') { await updateComfy(d, id); if (S.state === 'starting') { emit(id); await updateNodes(d, id); } }   // à chaque lancement, puis démarrage sur le code à jour
+      if (S.state !== 'starting') return status(id);         // arrêté pendant la mise à jour
+      const [py, args] = D.cmd(d);
+      const env = { ...environment(id), PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1', ...(D.env ? await D.env() : {}) };
+      S.forge = env.WEA_FORGE_URL || '';
+      log(id, '> ' + [py, ...args].join(' '));
+      const child = spawn(py, args, { cwd: d, windowsHide: true, env });
+      S.pid = child.pid;
+      const onData = b => String(b).split(/\r?\n|\r/).forEach(l => { if (l.trim()) log(id, l.slice(0, 400)); });
+      child.stdout.on('data', onData); child.stderr.on('data', onData);
+      child.on('error', err => {
+        if (S.pid !== child.pid && S.state !== 'starting') return;
+        S.pid = null;
+        if (S.state !== 'off') { S.state = 'error'; S.error = 'Impossible de démarrer ' + D.name + ' : ' + (err.message || err); }
+        emit(id);
+      });
+      child.on('exit', code => {
+        if (S.pid !== child.pid) return;
+        S.pid = null;
+        if (S.state !== 'off') { S.state = code ? 'error' : 'off'; if (code) S.error = D.name + ' s\'est arrêté (code ' + code + ')'; }
+        emit(id);
+      });
+      const t0 = Date.now();
+      const wait = async () => {
+        if (S.state !== 'starting' || S.pid !== child.pid) return;
+        if (await ping(id)) { S.state = 'ready'; emit(id); return; }
+        if (Date.now() - t0 > 600000) { kill(id); S.state = 'error'; S.error = D.name + ' ne répond pas'; emit(id); return; }
+        setTimeout(wait, 400);
+      };
+      setTimeout(wait, 400);         // un port fermé répond tout de suite : sonder souvent ne coûte rien et l'atelier s'ouvre dès qu'il est prêt
+      return status(id);
+    })().finally(() => { delete starting[id]; });
+    return starting[id];
   }
   function kill(id, explicit = false) {
     const S = st[id];
@@ -223,7 +234,7 @@ module.exports = function services({ getWin, root, engine, managed = () => ({ ac
     mainOnly(event);
     try {
       if (typeof dossier !== 'string' || !dossier || dossier.length > 240 || /[\\/\x00]/.test(dossier) || ['.', '..'].includes(dossier)) throw new Error('Projet Animation invalide');
-      if (!['super', 'animer', 'video', 'sam', 'decouper'].includes(operation)) throw new Error('Opération Animation inconnue');
+      if (!['super', 'animer', 'video', 'sam', 'ia', 'decouper'].includes(operation)) throw new Error('Opération Animation inconnue');
       if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('Paramètres Animation invalides');
       if ((await animationStatus(dossier)).etat === 'en cours') throw new Error('Une tâche Animation Wallpaper Engine est déjà en cours.');
       const value = await gpu.run(dossier, () => post(8780, '/p/' + encodeURIComponent(dossier) + '/' + operation, body, {}, operation === 'sam' ? 600000 : 120000), { synchronous: operation === 'sam' });

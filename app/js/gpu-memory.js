@@ -34,20 +34,25 @@
   const idle = () => KS.prefs.vramIdle ?? 30;
   const tell = minutes => { try { N?.vramIdle?.(minutes)?.catch?.(() => {}); } catch { /* processus principal sans ce réglage */ } };
   tell(idle());
-  const used = async () => { const r = await N.gpuMemory(); return r?.ok ? r.used : null; };
+  const used = async () => { try { const r = await N.gpuMemory(); return r?.ok ? r.used : null; } catch { return null; } };
+  let releasing = false;
   async function release() {
-    const before = await used();
-    KS.toast('Libération de la mémoire graphique…', 'info', 2500);
-    const r = await N.vramRelease();
-    const parts = [r.studio === 'freed' && 'Studio', r.comfy === 'freed' && 'ComfyUI'].filter(Boolean);
-    if (!parts.length) {
-      KS.toast(r.studio === 'busy' || r.comfy === 'busy' ? 'Une génération est en cours : ses modèles restent chargés.' : r.studio === 'external' ? 'Le moteur utilisé est le Forge de Kane OS : arrêtez-le depuis Kane OS pour libérer sa mémoire.' : 'Aucun modèle de KaneApp n’occupait la mémoire graphique.', 'info', 5000);
-      return;
-    }
-    await new Promise(res => setTimeout(res, 3500));          // relevé suivant du pilote
-    const after = await used(); refresh();
-    const freed = before != null && after != null ? Math.round(before - after) : 0;
-    KS.toast(`Mémoire graphique libérée${freed > 50 ? ' : ' + freed.toLocaleString('fr-FR') + ' Mo' : ''} (${parts.join(', ')}). Rechargée à la prochaine génération.`, 'ok', 6000);
+    if (releasing) return;
+    releasing = true;
+    try {
+      const before = await used();
+      KS.toast('Libération de la mémoire graphique…', 'info', 2500);
+      const r = await N.vramRelease();
+      const parts = [r.studio === 'freed' && 'Studio', r.comfy === 'freed' && 'ComfyUI'].filter(Boolean);
+      if (!parts.length) {
+        KS.toast(r.studio === 'busy' || r.comfy === 'busy' ? 'Une génération est en cours : ses modèles restent chargés.' : r.studio === 'external' ? 'Le moteur utilisé est le Forge de Kane OS : arrêtez-le depuis Kane OS pour libérer sa mémoire.' : 'Aucun modèle de KaneApp n’occupait la mémoire graphique.', 'info', 5000);
+        return;
+      }
+      await new Promise(res => setTimeout(res, 3500));          // relevé suivant du pilote
+      const after = await used(); refresh();
+      const freed = before != null && after != null ? Math.round(before - after) : 0;
+      KS.toast(`Mémoire graphique libérée${freed > 50 ? ' : ' + freed.toLocaleString('fr-FR') + ' Mo' : ''} (${parts.join(', ')}). Rechargée à la prochaine génération.`, 'ok', 6000);
+    } finally { releasing = false; }
   }
   KS.gpuMemory.release = release;
   // déchargé tout seul parce qu'un autre programme avait besoin de la carte : on le dit, une fois

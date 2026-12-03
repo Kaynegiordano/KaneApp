@@ -40,7 +40,7 @@ module.exports = function createMonitor(run, stream) {
   };
   if (!stream) return once;
 
-  let child = null, rest = '', seen = new Map(), live = null, lastAsk = 0, failures = 0, idle = null;
+  let child = null, rest = '', seen = new Map(), live = null, lastAsk = 0, failures = 0, retryAfter = 0, idle = null;
   function take(line) {
     try {
       const d = parseMemory(line).devices[0];
@@ -56,9 +56,13 @@ module.exports = function createMonitor(run, stream) {
     try { c.kill(); } catch { /* déjà arrêté */ }
   }
   function start() {
-    if (child || failures >= 3) return;
+    if (child) return;
+    if (failures >= 3) {
+      if (Date.now() < retryAfter) return;
+      failures = 0;
+    }
     let c;
-    try { c = stream(executable, [...QUERY, '-lms', String(PERIOD)], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }); } catch { failures++; return; }
+    try { c = stream(executable, [...QUERY, '-lms', String(PERIOD)], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }); } catch { failures++; if (failures >= 3) retryAfter = Date.now() + 60000; return; }
     const started = Date.now();
     child = c; rest = ''; seen = new Map();
     c.stdout.setEncoding('utf8');
@@ -67,7 +71,7 @@ module.exports = function createMonitor(run, stream) {
       for (let i; (i = rest.indexOf('\n')) >= 0;) { take(rest.slice(0, i)); rest = rest.slice(i + 1); }
     });
     c.on('error', () => { /* signalé par exit */ });
-    c.on('exit', () => { if (child !== c) return; child = null; live = null; if (Date.now() - started < IDLE) failures++; });
+    c.on('exit', () => { if (child !== c) return; child = null; live = null; if (Date.now() - started < IDLE) { failures++; if (failures >= 3) retryAfter = Date.now() + 60000; } else failures = 0; });
     if (!idle) { idle = setInterval(() => { if (Date.now() - lastAsk > IDLE) stop(); }, IDLE / 2); idle.unref?.(); }
   }
   const read = () => {
@@ -91,9 +95,11 @@ module.exports.parseMemory = parseMemory;
 //   Studio entier sur la carte, le pilote compte au moins sa mémoire + ~1,3 Go : contexte, Windows).
 const STUDIO_YIELD = { freeMb: 1500, othersMb: 1500, contextMb: 600, idleMs: 60000 };
 function studioShouldYield(mem, driver, idleMs) {
-  if (!mem?.cuda || !driver || !(+driver.total > 0) || !(idleMs >= STUDIO_YIELD.idleMs)) return false;
-  const engine = +mem.engine || 0, used = +driver.used, total = +driver.total;
-  if (!Number.isFinite(used) || engine < 1000) return false;                      // modèle déjà déchargé
+  if (!mem?.cuda || !driver || !(idleMs >= STUDIO_YIELD.idleMs)) return false;
+  const devs = Array.isArray(driver.devices) && driver.devices.length > 1 ? driver.devices : null;
+  const pick = devs ? (devs.find(d => d.index === mem.device) || devs.reduce((a, b) => (b.used > a.used ? b : a), devs[0])) : driver;
+  const engine = +mem.engine || 0, used = +pick.used, total = +pick.total;
+  if (!(total > 0) || !Number.isFinite(used) || engine < 1000) return false;        // modèle déjà déchargé
   const evicted = used < engine + STUDIO_YIELD.contextMb;
   const others = used - engine - STUDIO_YIELD.contextMb;
   const crowded = total - used < STUDIO_YIELD.freeMb && others >= STUDIO_YIELD.othersMb;

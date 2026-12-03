@@ -72,9 +72,15 @@
   const OUT = { t2i: { items: [], sel: 0 }, i2i: { items: [], sel: 0 }, ex: { items: [], sel: 0 }, png: null, exSrc: null, batch: [] };
   let i2iDoc = null; // Source explicite, indépendante du document actif dans l'Édition.
   const lastSeed = {};
+  // Graine verrouillée pour la séance uniquement (jamais persistée : une ancienne graine ne bloque pas les générations suivantes)
+  const lockedSeed = { t2i: null, i2i: null };
+  const SM = KS.studioSampling;
+  const clampSteps = SM.clampSteps;
+  const resolveSampler = (name, opt) => SM.resolveSampler(cat, name, opt);
+  const resolveScheduler = (name, opt) => SM.resolveScheduler(cat, name, opt);
 
   /* ---------------------------------------------------------------- catalogue de Forge */
-  let cat = null, catErr = '', loading = false;
+  let cat = null, catErr = '', loading = false, loadCatPromise = null;
   const blobUrl = u8 => URL.createObjectURL(new Blob([u8], { type: 'image/jpeg' }));
   const decorate = r => {
     for (const l of r.loras) if (l.preview) l.url = blobUrl(l.preview);
@@ -93,28 +99,35 @@
     } catch { /* pas de cache */ }
   }
   async function loadCat() {
-    if (!N || !N.forgeCatalog || loading) return cat;
+    if (!N || !N.forgeCatalog) return cat;
+    if (loadCatPromise) return loadCatPromise;
     loading = true; renderTop();
-    try {
-      const r = await N.forgeCatalog(url());
-      if (r.ok) {
-        decorate(r);
-        if (cat) for (const x of [...cat.loras, ...cat.models]) if (x.url) URL.revokeObjectURL(x.url);
-        cat = r; catErr = '';
-        if (!FX.seeded && r.defaults && r.defaults.t2i) {   // première fois : les valeurs par défaut de l'interface de Forge
-          for (const k of ['t2i', 'i2i']) for (const [key, v] of Object.entries(r.defaults[k] || {})) {
-            if (key === 'seed' || key === 'subseed') continue;
-            if (v == null || v === '' || ((key === 'width' || key === 'height') && !+v)) continue;
-            FX[k][key] = typeof DEF[k][key] === 'number' ? +v : v;
+    loadCatPromise = (async () => {
+      try {
+        const r = await N.forgeCatalog(url());
+        if (r.ok) {
+          decorate(r);
+          if (cat) for (const x of [...cat.loras, ...cat.models]) if (x.url) URL.revokeObjectURL(x.url);
+          cat = r; catErr = '';
+          if (!FX.seeded && r.defaults && r.defaults.t2i) {   // première fois : les valeurs par défaut de l'interface de Forge
+            for (const k of ['t2i', 'i2i']) for (const [key, v] of Object.entries(r.defaults[k] || {})) {
+              if (key === 'seed' || key === 'subseed') continue;
+              if (v == null || v === '' || ((key === 'width' || key === 'height') && !+v)) continue;
+              FX[k][key] = typeof DEF[k][key] === 'number' ? +v : v;
+            }
+            FX.seeded = true; save();
           }
-          FX.seeded = true; save();
-        }
-      } else catErr = r.error;
-    } catch (e) { catErr = e.message; }
-    loading = false;
-    if (SD.on) render();
-    renderEditorDraw();
-    return cat;
+        } else catErr = r.error;
+      } catch (e) { catErr = e.message; }
+      finally {
+        loading = false;
+        loadCatPromise = null;
+      }
+      if (SD.on) render();
+      renderEditorDraw();
+      return cat;
+    })();
+    return loadCatPromise;
   }
   async function ensureCat() {
     if (!(await G.forge(true))) { KS.toast(G.forgeError(), 'err', 5000); return null; }
@@ -132,90 +145,8 @@
   // modèle déchargé pour libérer la mémoire graphique : préchauffé de nouveau à la prochaine ouverture du Studio
   N?.onVramReleased?.(() => { warmed = false; });
 
-  /* ---------------------------------------------------------------- petits composants façon Forge */
-  const field = (label, ctl, tip) => h('div.fx-field', { title: tip || '' }, label ? h('label.fx-lbl', { text: label }) : null, ctl);
-  const row2 = (...a) => h('div.fx-row2', ...a);
-  const row3 = (...a) => h('div.fx-row3', ...a);
-  const ebtn = (emoji, tip, fn, cls = '') => { const b = h('button.fx-ebtn' + cls, { text: emoji, title: tip }); b.addEventListener('click', fn); return b; };
-  const tbtn = (label, fn, cls = '', tip = '') => { const b = h('button.fx-btn2' + cls, { text: label, title: tip }); b.addEventListener('click', fn); return b; };
-  // bouton à icône (Studio 2) : le libellé est dans l'info-bulle et pour les lecteurs d'écran
-  const ibtn = (icon, tip, fn, cls = '') => { const b = h('button.fx-ibtn' + cls, { title: tip, 'aria-label': tip, type: 'button' }); b.innerHTML = KS.icon(icon); b.addEventListener('click', fn); return b; };
-  // section du volet de réglages : un titre discret, pas de cadre
-  const sect = (title, ...kids) => h('section.fx-sect', h('div.fx-sect-h', { text: title }), ...kids.flat().filter(Boolean));
-  function slider(label, obj, key, min, max, step, tip, onChange) {
-    const num = h('input.fx-num', { type: 'number', min, max, step, value: obj[key] });
-    const rng = h('input.fx-rng', { type: 'range', min, max, step, value: obj[key] });
-    const fill = () => rng.style.setProperty('--p', ((U.clamp(+obj[key], min, max) - min) / (max - min) * 100) + '%');
-    const set = (v, from) => {
-      v = +v; if (isNaN(v)) { num.value = obj[key]; return; }
-      obj[key] = v; if (from !== num) num.value = v; if (from !== rng) rng.value = v;
-      fill(); save(); onChange && onChange(v);
-    };
-    num.addEventListener('change', () => set(num.value, num));
-    rng.addEventListener('input', () => set(rng.value, rng));
-    fill();
-    const el = h('div.fx-field.fx-slider', { title: tip || '' }, h('div.fx-sh', h('label.fx-lbl', { text: label }), num), rng);
-    el.set = v => set(v);
-    return el;
-  }
-  function select(label, options, obj, key, tip, onChange) {
-    const s = h('select.fx-sel');
-    for (const o of options) { const [v, l] = Array.isArray(o) ? o : [o, o]; s.appendChild(h('option', { value: v, text: l })); }
-    const cur = obj[key] == null ? '' : String(obj[key]);
-    if (cur && ![...s.options].some(o => o.value === cur)) s.appendChild(h('option', { value: cur, text: cur }));
-    s.value = cur;
-    s.addEventListener('change', () => { obj[key] = s.value; save(); onChange && onChange(s.value); });
-    return label ? field(label, s, tip) : s;
-  }
-  function radio(label, options, obj, key, tip, onChange) {
-    const box = h('div.fx-radio');
-    for (const [v, l] of options) {
-      const b = h('label.fx-ropt' + (obj[key] === v ? '.on' : ''), h('input', { type: 'radio', checked: obj[key] === v, tabIndex: -1 }), h('span', { text: l }));
-      b.addEventListener('click', e => {
-        e.preventDefault(); obj[key] = v; save();
-        box.querySelectorAll('.fx-ropt').forEach(x => { x.classList.toggle('on', x === b); x.querySelector('input').checked = x === b; });
-        onChange && onChange(v);
-      });
-      box.appendChild(b);
-    }
-    return field(label, box, tip);
-  }
-  function check(label, obj, key, tip, onChange) {
-    const i = h('input', { type: 'checkbox', checked: !!obj[key] });
-    i.addEventListener('change', () => { obj[key] = i.checked; save(); onChange && onChange(i.checked); });
-    return h('label.fx-check', { title: tip || '' }, i, h('span', { text: label }));
-  }
-  function text(label, obj, key, { rows = 2, placeholder = '', tip, onInput } = {}) {
-    const t = h(rows > 1 ? 'textarea.fx-ta.fx-small' : 'input.fx-in', { rows, placeholder, spellcheck: false });
-    t.value = obj[key] == null ? '' : obj[key];
-    t.addEventListener('input', () => { obj[key] = t.value; save(); onInput && onInput(t.value); });
-    return label ? field(label, t, tip) : t;
-  }
-  function tabs(list, cur, onChange, cls = '') {
-    const bar = h('div.fx-tabs' + cls);
-    for (const [v, l] of list) { const b = h('button' + (v === cur ? '.on' : ''), { text: l }); b.addEventListener('click', () => onChange(v)); bar.appendChild(b); }
-    return bar;
-  }
-  // Accordéon de Forge (InputAccordion : case à cocher dans l'en-tête quand `on` est donné)
-  function acc(title, st, key, body, { on, tip, active } = {}) {
-    const open = !!st.open[key];
-    const head = h('div.fx-acc-h', { title: tip || '' });
-    const el = h('div.fx-acc' + (open ? '.open' : '') + ((on ? on[0][on[1]] : active) ? '.active' : ''), head);
-    if (on) {
-      const i = h('input', { type: 'checkbox', checked: !!on[0][on[1]] });
-      i.addEventListener('click', e => e.stopPropagation());
-      i.addEventListener('change', () => { on[0][on[1]] = i.checked; save(); el.classList.toggle('active', i.checked); });
-      head.append(i);
-    }
-    head.append(h('span.fx-acc-t', { text: title }), h('span.fx-acc-a', { html: KS.icon(open ? 'chevron-down' : 'chevron-right') }));
-    head.addEventListener('click', () => { st.open[key] = !open; save(); renderParams(); });
-    if (open) el.appendChild(h('div.fx-acc-b', ...[].concat(typeof body === 'function' ? body() : body)));
-    return el;
-  }
-  const md = t => String(t || '').replace(/&(?![a-z]+;|#\d+;)/gi, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-    .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\n/g, '<br>');
-  const tokens = t => (String(t || '').replace(/<[^>]+>/g, ' ').match(/[A-Za-zÀ-ÿ]+|\d|[^\sA-Za-zÀ-ÿ\d]/g) || []).length;
-  KS.fxui = { field, row2, row3, ebtn, tbtn, slider, select, radio, check, text, tabs, md };
+  /* ---------------------------------------------------------------- petits composants façon Forge (module studio/ui.js) */
+  const { field, row2, row3, ebtn, tbtn, ibtn, sect, slider, select, radio, check, text, tabs, acc, md, tokens } = KS.studioUi({ save, onToggleAcc: () => renderParams() });
 
   /* ---------------------------------------------------------------- formats (puces FORMAT du thème Modern UI) */
   const SCALES = {
@@ -280,7 +211,7 @@
   function renderRail() {
     els.rail.replaceChildren();
     for (const [id, label, icon] of RAIL) {
-      const b = h('button' + (FX.tab === id ? '.on' : ''), { title: label + ' · ' + id + (id === 'train' ? ' — clic droit : arrêter / relancer l\'entraînement' : '') }, h('span', { html: KS.icon(icon) }), h('span', { text: label }));
+      const b = h('button' + (FX.tab === id ? '.on' : ''), { type: 'button', title: label + ' · ' + id }, h('span', { html: KS.icon(icon) }), h('span', { text: label }));
       b.addEventListener('click', () => {
         if (id === 'imgcut') {
           const it = FX.tab === 'img2img' ? selItem('i2i') || (i2iDoc && { canvas: sourceFor(i2iDoc, true), name: i2iDoc.name }) : FX.tab === 'extras' ? selItem('ex') || OUT.exSrc : FX.tab === 'pnginfo' ? OUT.png : selItem('t2i');
@@ -288,7 +219,6 @@
         }
         FX.tab = id; save(); render();
       });
-      if (id === 'train') b.addEventListener('contextmenu', e => { e.preventDefault(); if (KS.trainTab && KS.trainTab.contextMenu) KS.trainTab.contextMenu(e.clientX, e.clientY); });
       els.rail.appendChild(b);
     }
     els.rail.appendChild(h('div.spacer'));
@@ -373,6 +303,7 @@
     renderRail(); renderTop();
     for (const c of Object.values(CTX)) { c.left = null; c.genbox = null; c.promptTa = null; c.modes = null; }
     els.out = null; els.i2iOut = null; els.exGen = null; els.exOut = null;
+    if (FX.tab !== 'angle') KS.angleTab?.onLeave?.();
     let content;
     switch (FX.tab) {
       case 'img2img': content = i2iTab(); break;
@@ -548,35 +479,35 @@
     c.findBtn = ibtn('search', 'Chercher et remplacer dans l\'invite (Ctrl+F dans l\'invite)', () => c.find.toggle());
     const clearPrompts = () => { for (const t of [P.ta, Q.ta]) { t.value = ''; t.dispatchEvent(new Event('input')); } };
     const readP = () => { readParams(c.k); if (c === EDIT) renderEditorDraw(); };
-    if (!compact) {
-      // Studio : historique, chercher et nettoyer restent visibles ; lire les paramètres, styles et effacer passent dans « Plus »
-      const more = ibtn('more', 'Plus d’outils pour l’invite', e => {
-        const r = e.currentTarget.getBoundingClientRect();
-        ui.menu([
-          { label: 'Lire les paramètres collés (ou ceux de la dernière image)', icon: 'import', action: readP },
-          (cat && cat.styles && cat.styles.length) || FX[c.k].styles.length ? { label: 'Appliquer les styles choisis à l’invite', icon: 'palette', action: () => applyStyles(c) } : null,
-          { sep: true },
-          { label: 'Effacer l’invite et l’invite négative', icon: 'trash', action: clearPrompts },
-        ].filter(Boolean), r.right - 300, r.top - 8 - 4 * 34);
-      });
-      var studioTools = h('div.fx-ptools',
+    if (compact) {
+      const tools = h('div.fx-ptools',
+        ibtn('import', 'Lire les paramètres collés dans l\'invite (texte d\'une image de Forge), ou ceux de la dernière génération si l\'invite est vide', readP),
         ibtn('history', 'Historique des invites : reprendre une invite déjà utilisée, avec recherche', () => historyDialog(c)),
         c.findBtn,
         ibtn('eraser-magic', 'Nettoyer l\'invite : doublons, virgules et espaces en trop (Ctrl+Z pour annuler)', () => cleanPrompts(c)),
         ibtn('sparkles', SURPRISE_TIP, () => surprisePrompt(c)),
-        more);
+        ibtn('palette', 'Appliquer les styles choisis à l\'invite', () => applyStyles(c)),
+        ibtn('trash', 'Effacer l\'invite et l\'invite négative', clearPrompts));
+      return h('div.fx-toprow.fx-compact', c.find.bar, P.box, c.chips,
+        c === EDIT ? h('details.edraw-details', h('summary', { text: 'Éléments à éviter' }), Q.box) : Q.box,
+        c.trNote, c.genbox, h('div.fx-ptools-row', tools, stylesPicker(c.k)));
     }
-    const tools = h('div.fx-ptools',
-      ibtn('import', 'Lire les paramètres collés dans l\'invite (texte d\'une image de Forge), ou ceux de la dernière génération si l\'invite est vide', () => { readParams(c.k); if (c === EDIT) renderEditorDraw(); }),
+    // Studio : historique, chercher et nettoyer restent visibles ; lire les paramètres, styles et effacer passent dans « Plus »
+    const more = ibtn('more', 'Plus d’outils pour l’invite', e => {
+      const r = e.currentTarget.getBoundingClientRect();
+      ui.menu([
+        { label: 'Lire les paramètres collés (ou ceux de la dernière image)', icon: 'import', action: readP },
+        (cat && cat.styles && cat.styles.length) || FX[c.k].styles.length ? { label: 'Appliquer les styles choisis à l’invite', icon: 'palette', action: () => applyStyles(c) } : null,
+        { sep: true },
+        { label: 'Effacer l’invite et l’invite négative', icon: 'trash', action: clearPrompts },
+      ].filter(Boolean), r.right - 300, r.top - 8 - 4 * 34);
+    });
+    const studioTools = h('div.fx-ptools',
       ibtn('history', 'Historique des invites : reprendre une invite déjà utilisée, avec recherche', () => historyDialog(c)),
       c.findBtn,
       ibtn('eraser-magic', 'Nettoyer l\'invite : doublons, virgules et espaces en trop (Ctrl+Z pour annuler)', () => cleanPrompts(c)),
       ibtn('sparkles', SURPRISE_TIP, () => surprisePrompt(c)),
-      ibtn('palette', 'Appliquer les styles choisis à l\'invite', () => applyStyles(c)),
-      ibtn('trash', 'Effacer l\'invite et l\'invite négative', () => { for (const t of [P.ta, Q.ta]) { t.value = ''; t.dispatchEvent(new Event('input')); } }));
-    if (compact) return h('div.fx-toprow.fx-compact', c.find.bar, P.box, c.chips,
-      c === EDIT ? h('details.edraw-details', h('summary', { text: 'Éléments à éviter' }), Q.box) : Q.box,
-      c.trNote, c.genbox, h('div.fx-ptools-row', tools, stylesPicker(c.k)));
+      more);
     // Studio : invite en bas, pastilles de réglages rapides (modèle, format, lot, LoRA, Kane Detailer, Hires…)
     const neg = h('div.fx-neg', Q.box);
     c.negSync = () => { neg.hidden = !FX.negOpen; };
@@ -614,7 +545,7 @@
     return (p ? p[0] + ' · ' : '') + st.width + ' × ' + st.height;
   }
   function pill(id, label, { icon, on, title, dot, onClick } = {}) {
-    const b = h('button.fx-pill' + (on ? '.on' : ''), { type: 'button', title: title || '', 'data-id': id });
+    const b = h('button.fx-pill' + (on ? '.on' : ''), { type: 'button', title: title || '', 'aria-label': label, 'data-id': id });
     if (dot) b.append(h('span.fx-pdot.' + dot));
     if (icon) b.insertAdjacentHTML('beforeend', KS.icon(icon));
     b.append(h('span', { text: label }));
@@ -677,270 +608,10 @@
     const fr = FX.translate !== false && G.looksFrench(FX[c.k].prompt);
     c.trNote.textContent = fr ? 'Invite en français : traduite en anglais sur votre PC avant l\'envoi à Forge (les balises <lora:…> restent telles quelles).' : '';
   }
-  // Poids dans l'invite, comme Forge : Ctrl+↑ / Ctrl+↓ sur une balise <lora:…> (pas de 0,05) ou sur un mot, (mot:1.1)
-  function editWeight(ta, dir) {
-    const v = ta.value, a = ta.selectionStart, b = ta.selectionEnd;
-    for (const m of v.matchAll(/<lora:([^:>]+):?(-?[\d.]*)>/g)) {
-      if (a >= m.index && a <= m.index + m[0].length) {
-        const w = Math.round(((m[2] === '' ? 1 : +m[2]) + dir * 0.05) * 100) / 100;
-        const rep = `<lora:${m[1]}:${w}>`;
-        ta.value = v.slice(0, m.index) + rep + v.slice(m.index + m[0].length);
-        ta.selectionStart = ta.selectionEnd = m.index + rep.length - 1;
-        return ta.dispatchEvent(new Event('input'));
-      }
-    }
-    for (const m of v.matchAll(/\(([^()]+):(-?[\d.]+)\)/g)) {
-      if (a >= m.index && a <= m.index + m[0].length) {
-        const w = Math.round((+m[2] + dir * 0.1) * 100) / 100;
-        const rep = w === 1 ? m[1] : `(${m[1]}:${w})`;
-        ta.value = v.slice(0, m.index) + rep + v.slice(m.index + m[0].length);
-        ta.selectionStart = m.index + (w === 1 ? 0 : 1); ta.selectionEnd = ta.selectionStart + m[1].length;
-        return ta.dispatchEvent(new Event('input'));
-      }
-    }
-    let s = a, e = b;
-    if (s === e) { while (s > 0 && !/[,\n(]/.test(v[s - 1])) s--; while (e < v.length && !/[,\n)]/.test(v[e])) e++; }
-    const word = v.slice(s, e).trim(); if (!word) return;
-    const lead = v.slice(s, e).indexOf(word); s += lead; e = s + word.length;
-    const w = Math.round((1 + dir * 0.1) * 100) / 100, rep = `(${word}:${w})`;
-    ta.value = v.slice(0, s) + rep + v.slice(e);
-    ta.selectionStart = s + 1; ta.selectionEnd = s + 1 + word.length;
-    ta.dispatchEvent(new Event('input'));
-  }
-  // Chercher / remplacer dans l'invite, repris de l'extension forge_prompt_find : Ctrl+F dans une invite ou 🔍,
-  // Entrée / Maj+Entrée = suivant / précédent, Échap ou Ctrl+F = ranger. Surlignage par un calque transparent
-  // posé par-dessus le champ (le fond du champ est opaque), insensible à la souris.
-  const escHtml = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  function findBar(c) {
-    const input = h('input.fx-in.kf-input', { type: 'text', placeholder: 'Chercher dans l’invite', spellcheck: false });
-    const count = h('span.kf-count');
-    const field = h('div.kf-field', h('span.kf-glass', { text: '🔍' }), input, count);
-    const tbtn = (text, tip) => h('button.kf-btn', { type: 'button', text, title: tip });
-    const prev = tbtn('▲', 'Précédent (Maj+Entrée)'), next = tbtn('▼', 'Suivant (Entrée)');
-    const caseBtn = tbtn('Aa', 'Respecter la casse'), wordBtn = tbtn('Mot', 'Mot entier');
-    const scope = h('select.fx-sel.kf-scope', { title: 'Où chercher' }, ...[['both', 'Tout'], ['prompt', 'Invite'], ['neg', 'Négative']].map(([v, t]) => h('option', { value: v, text: t })));
-    const replBtn = tbtn('⇄', 'Remplacer'), close = tbtn('✕', 'Ranger (Échap ou Ctrl+F)');
-    const rinput = h('input.fx-in.kf-rinput', { type: 'text', placeholder: 'Remplacer par…', spellcheck: false });
-    const one = tbtn('Remplacer', 'Remplacer l’occurrence surlignée (Entrée)'), all = tbtn('Tout remplacer', 'Remplacer toutes les occurrences');
-    const row2 = h('div.kf-row.kf-row2', rinput, one, all); row2.hidden = true;
-    const bar = h('div.kf-bar', h('div.kf-row', field, prev, next, caseBtn, wordBtn, scope, replBtn, close), row2);
-    bar.hidden = true;
-    const F = { bar, open: false, matches: [], index: -1 };
-    const prompts = () => [c.promptTa, c.negTa].filter(Boolean);
-    const targets = () => scope.value === 'prompt' ? [c.promptTa] : scope.value === 'neg' ? [c.negTa] : prompts();
-    const mirror = ta => {
-      if (!ta._kfMirror) {
-        ta._kfMirror = h('div.kf-mirror');
-        ta.parentElement.appendChild(ta._kfMirror);
-        ta.addEventListener('scroll', () => { ta._kfMirror.scrollTop = ta.scrollTop; });
-        new ResizeObserver(() => { if (F.open && ta._kfMirror.style.display !== 'none') mirror(ta); }).observe(ta);
-      }
-      const m = ta._kfMirror, cs = getComputedStyle(ta);
-      m.style.display = '';
-      for (const p of ['fontFamily', 'fontSize', 'fontWeight', 'letterSpacing', 'lineHeight', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'wordSpacing']) m.style[p] = cs[p];
-      Object.assign(m.style, { left: ta.offsetLeft + ta.clientLeft + 'px', top: ta.offsetTop + ta.clientTop + 'px', width: ta.clientWidth + 'px', height: ta.clientHeight + 'px' });
-      m.scrollTop = ta.scrollTop;
-      return m;
-    };
-    const paint = () => {
-      const cur = F.matches[F.index];
-      for (const ta of prompts()) {
-        const list = F.open ? F.matches.filter(x => x.ta === ta) : [];
-        if (!list.length) { if (ta._kfMirror) { ta._kfMirror.innerHTML = ''; ta._kfMirror.style.display = 'none'; } continue; }
-        let html = '', last = 0;
-        for (const mt of list) { html += escHtml(ta.value.slice(last, mt.start)) + `<mark${mt === cur ? ' class="kf-cur"' : ''}>` + escHtml(ta.value.slice(mt.start, mt.end)) + '</mark>'; last = mt.end; }
-        mirror(ta).innerHTML = html + escHtml(ta.value.slice(last)) + '\n';
-      }
-      const n = F.matches.length;
-      count.textContent = !input.value ? '' : n ? `${F.index + 1}/${n}` : '0';
-      field.classList.toggle('kf-none', !!input.value && !n);
-    };
-    const compute = keep => {
-      const previous = keep && F.matches[F.index];
-      F.matches = [];
-      if (input.value) {
-        let src = esc(input.value);
-        if (wordBtn.classList.contains('on')) src = '(?<![\\w@])' + src + '(?![\\w@])';
-        const re = new RegExp(src, caseBtn.classList.contains('on') ? 'g' : 'gi');
-        for (const ta of targets()) for (const m of ta.value.matchAll(re)) if (m[0]) F.matches.push({ ta, start: m.index, end: m.index + m[0].length });
-      }
-      F.index = F.matches.length ? 0 : -1;
-      if (previous) { const k = F.matches.findIndex(x => x.ta === previous.ta && x.start >= previous.start); if (k >= 0) F.index = k; }
-      paint();
-    };
-    const reveal = () => {
-      const mt = F.matches[F.index]; if (!mt) return;
-      const mark = mt.ta._kfMirror && mt.ta._kfMirror.querySelector('mark.kf-cur');
-      if (mark) mt.ta.scrollTop = Math.max(0, mark.offsetTop - mt.ta.clientHeight / 3);
-      mt.ta.setSelectionRange(mt.start, mt.end);
-    };
-    const step = d => {
-      if (!F.matches.length) compute(false);
-      if (!F.matches.length) return;
-      F.index = (F.index + d + F.matches.length) % F.matches.length;
-      paint(); reveal();
-    };
-    // insertText garde l'annulation native (Ctrl+Z) et déclenche « input », donc l'état et les puces suivent
-    const replaceAt = (mt, text) => {
-      mt.ta.focus({ preventScroll: true }); mt.ta.setSelectionRange(mt.start, mt.end);
-      if (!document.execCommand('insertText', false, text)) { mt.ta.value = mt.ta.value.slice(0, mt.start) + text + mt.ta.value.slice(mt.end); mt.ta.dispatchEvent(new Event('input')); }
-    };
-    const replaceOne = () => { const mt = F.matches[F.index]; if (!mt) return; replaceAt(mt, rinput.value); compute(true); reveal(); rinput.focus(); };
-    const replaceAll = () => {
-      const list = F.matches.slice().sort((a, b) => a.ta === b.ta ? b.start - a.start : 0);   // de la fin vers le début
-      if (!list.length) return;
-      for (const mt of list) replaceAt(mt, rinput.value);
-      KS.toast(list.length + ' remplacement' + (list.length > 1 ? 's' : ''), 'ok', 1500);
-      compute(false); input.focus();
-    };
-    F.show = (seed = '') => {
-      F.open = true; bar.hidden = false;
-      if (seed) input.value = seed;
-      input.focus(); input.select(); compute(false); if (F.matches.length) reveal();
-      if (c.findBtn) c.findBtn.classList.add('on');
-    };
-    F.hide = () => {
-      F.open = false; bar.hidden = true; F.matches = []; F.index = -1; paint();
-      if (c.findBtn) c.findBtn.classList.remove('on');
-      if (c.promptTa) c.promptTa.focus({ preventScroll: true });
-    };
-    F.toggle = () => F.open ? F.hide() : F.show();
-    F.refresh = () => { if (F.open) compute(true); };
-    input.addEventListener('input', U.debounce(() => compute(false), 100));
-    scope.addEventListener('change', () => compute(false));
-    for (const b of [caseBtn, wordBtn]) b.addEventListener('click', () => { b.classList.toggle('on'); compute(false); input.focus(); });
-    prev.addEventListener('click', () => step(-1));
-    next.addEventListener('click', () => step(1));
-    replBtn.addEventListener('click', () => { row2.hidden = !row2.hidden; replBtn.classList.toggle('on', !row2.hidden); (row2.hidden ? input : rinput).focus(); });
-    one.addEventListener('click', replaceOne);
-    all.addEventListener('click', replaceAll);
-    close.addEventListener('click', F.hide);
-    bar.addEventListener('keydown', e => {
-      e.stopPropagation();                         // ni Ctrl+Entrée (générer) ni Échap (interrompre) pendant la frappe ici
-      if (e.key === 'Escape' || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f')) { e.preventDefault(); F.hide(); }
-      else if (e.key === 'Enter' && e.target === input) { e.preventDefault(); step(e.shiftKey ? -1 : 1); }
-      else if (e.key === 'Enter' && e.target === rinput) { e.preventDefault(); replaceOne(); }
-    });
-    return F;
-  }
-  // 🧹 Nettoyer : par ligne, découpe aux virgules hors (), [], {}, <> ; retire espaces en trop, tags vides et doublons
-  function cleanPrompt(text) {
-    let removed = 0;
-    const lines = String(text || '').split('\n').map(line => {
-      const parts = []; let depth = 0, cur = '';
-      for (const ch of line) {
-        if ('([{<'.includes(ch)) depth++;
-        else if (')]}>'.includes(ch)) depth = Math.max(0, depth - 1);
-        if (ch === ',' && depth === 0) { parts.push(cur); cur = ''; } else cur += ch;
-      }
-      parts.push(cur);
-      const seen = new Set(), out = [];
-      for (const p of parts) {
-        const t = p.replace(/\s+/g, ' ').trim(); if (!t) continue;
-        const key = t.toLowerCase();
-        if (seen.has(key)) { removed++; continue; }
-        seen.add(key); out.push(t);
-      }
-      return out.join(', ');
-    });
-    return { text: lines.join('\n').replace(/\n{3,}/g, '\n\n').trim(), removed };
-  }
-  function cleanPrompts(c) {
-    let removed = 0, changed = 0;
-    for (const ta of [c.promptTa, c.negTa]) {
-      if (!ta) continue;
-      const r = cleanPrompt(ta.value);
-      removed += r.removed;
-      if (r.text === ta.value) continue;
-      changed++;
-      ta.focus({ preventScroll: true }); ta.select();
-      if (!document.execCommand('insertText', false, r.text)) { ta.value = r.text; ta.dispatchEvent(new Event('input')); }
-    }
-    KS.toast(!changed ? 'Invite déjà propre' : removed ? `Invite nettoyée : ${removed} doublon${removed > 1 ? 's' : ''} retiré${removed > 1 ? 's' : ''} (Ctrl+Z pour annuler)` : 'Invite nettoyée (Ctrl+Z pour annuler)', 'ok', 2600);
-  }
-  // ✨ Surprends-moi : une mise en scène tirée au hasard, ajoutée à la fin de l'invite. Un nouveau clic remplace le tirage
-  // précédent ; une catégorie que l'invite décrit déjà (un de ses tags y figure) est laissée tranquille.
-  const SURPRISE_TIP = 'Surprends-moi : ajoute à l’invite un cadrage, une lumière, un lieu et une ambiance tirés au hasard (cliquer encore pour changer, Ctrl+Z pour annuler)';
-  const SURPRISE = [
-    ['from above', 'vu d’en haut'], ['from below', 'en contre-plongée'], ['from behind, looking back', 'de dos, regard par-dessus l’épaule'], ['dutch angle', 'cadre penché'],
-    ['close-up', 'gros plan'], ['wide shot', 'plan large'], ['from side, profile', 'de profil'], ['fisheye', 'très grand angle'], ['pov', 'vue subjective'], ['cowboy shot', 'plan américain'],
-  ].map(t => ['cadrage', ...t]).concat([
-    ['golden hour', 'heure dorée'], ['backlighting', 'contre-jour'], ['rim light', 'liseré de lumière'], ['moonlight', 'clair de lune'], ['neon lights', 'néons'],
-    ['candlelight', 'lueur de bougie'], ['dappled sunlight', 'soleil à travers les feuilles'], ['sunbeam', 'rayons de soleil'], ['chiaroscuro', 'clair-obscur'], ['lens flare', 'reflets d’objectif'],
-  ].map(t => ['lumière', ...t]), [
-    ['rooftop, cityscape', 'sur un toit, la ville au loin'], ['bamboo forest', 'forêt de bambous'], ['library', 'bibliothèque'], ['train interior', 'dans un train'], ['flower field', 'champ de fleurs'],
-    ['rainy street', 'rue sous la pluie'], ['beach, ocean', 'plage'], ['greenhouse', 'serre'], ['snowy mountain', 'montagne enneigée'], ['aquarium', 'aquarium'], ['night market', 'marché de nuit'], ['ruins, overgrown', 'ruines envahies de verdure'],
-  ].map(t => ['lieu', ...t]), [
-    ['falling petals', 'pétales qui tombent'], ['wind, floating hair', 'vent dans les cheveux'], ['rain', 'pluie'], ['fog', 'brume'], ['fireflies', 'lucioles'],
-    ['bubbles', 'bulles'], ['starry sky', 'ciel étoilé'], ['autumn leaves', 'feuilles d’automne'], ['snowing', 'neige'], ['light particles', 'particules de lumière'],
-  ].map(t => ['ambiance', ...t]));
-  function surprise(text, last, rnd = Math.random) {
-    let base = String(text || '').trimEnd();
-    if (last && base.endsWith(last)) base = base.slice(0, -last.length).trimEnd();
-    base = base.replace(/,+$/, '').trimEnd();
-    const low = base.toLowerCase(), has = tag => tag.split(', ').some(t => new RegExp('(^|[^a-z])' + t.replace(/[-]/g, '[- ]') + '([^a-z]|$)').test(low));
-    const tags = [], labels = [];
-    for (const kind of ['cadrage', 'lumière', 'lieu', 'ambiance']) {
-      const all = SURPRISE.filter(t => t[0] === kind);
-      if (all.some(t => has(t[1]))) continue;
-      const pool = all.filter(t => !(last || '').split(', ').includes(t[1].split(', ')[0]));
-      const pick = pool[Math.floor(rnd() * pool.length)];
-      tags.push(pick[1]); labels.push(pick[2]);
-    }
-    const added = tags.join(', ');
-    return { text: !added ? base : base ? base + ', ' + added : added, added, labels };
-  }
-  function surprisePrompt(c) {
-    const ta = c.promptTa; if (!ta) return;
-    const r = surprise(ta.value, c.surprise);
-    if (!r.added) return KS.toast('L’invite décrit déjà le cadrage, la lumière, le lieu et l’ambiance : rien à ajouter', 'info', 3000);
-    c.surprise = r.added;
-    ta.focus({ preventScroll: true }); ta.select();
-    if (!document.execCommand('insertText', false, r.text)) { ta.value = r.text; ta.dispatchEvent(new Event('input')); }
-    ta.setSelectionRange(r.text.length - r.added.length, r.text.length);
-    KS.toast('Surprise : ' + r.labels.join(' · ') + ' (cliquer encore pour changer)', 'ok', 4000);
-  }
-  // 🕘 Historique : les 60 dernières invites envoyées à Forge (txt2img et img2img), avec recherche
-  const HISTORY_MAX = 60;
-  function rememberPrompt(st) {
-    const p = String(st.prompt || '').trim(), n = String(st.negative_prompt || '').trim();
-    if (!p && !n) return;
-    const list = (FX.promptHistory || []).filter(e => !(e.p === p && e.n === n));
-    FX.promptHistory = [{ p, n, t: Date.now() }, ...list].slice(0, HISTORY_MAX); save();
-  }
-  function historyDialog(c) {
-    const st = FX[c.k];
-    const q = h('input.fx-in', { type: 'search', placeholder: 'Chercher dans l’historique (mots de l’invite ou de l’invite négative)', spellcheck: false });
-    const list = h('div.kf-hist');
-    const when = t => new Date(t).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-    let dlg;
-    const apply = (e, withNeg) => {
-      st.prompt = e.p; if (withNeg) st.negative_prompt = e.n; save();
-      if (c.syncPrompt) c.syncPrompt();
-      for (const peer of [CTX.t2i, EDIT]) if (peer !== c && peer.k === c.k && peer.syncPrompt) peer.syncPrompt();
-      renderGenButtons(); dlg.close(null);
-      KS.toast('Invite reprise de l’historique', 'ok', 1500);
-    };
-    const draw = () => {
-      const words = q.value.toLowerCase().split(/\s+/).filter(Boolean);
-      const all = FX.promptHistory || [];
-      const found = all.filter(e => words.every(w => (e.p + '\n' + e.n).toLowerCase().includes(w)));
-      list.replaceChildren(...(found.length ? found.map(e => {
-        const row = h('div.kf-hrow', { title: 'Cliquer : reprendre l’invite et l’invite négative' },
-          h('div.kf-hmeta', h('span', { text: when(e.t) }), ebtn('➕', 'Reprendre seulement l’invite (garder l’invite négative actuelle)', ev => { ev.stopPropagation(); apply(e, false); }, '.sm'),
-            ebtn('🗑️', 'Retirer de l’historique', ev => { ev.stopPropagation(); FX.promptHistory = (FX.promptHistory || []).filter(x => x !== e); save(); draw(); }, '.sm')),
-          h('div.kf-hp', { text: e.p || '—' }),
-          e.n ? h('div.kf-hn', { text: e.n }) : null);
-        row.addEventListener('click', () => apply(e, true));
-        return row;
-      }) : [h('div.fx-info', { text: all.length ? 'Aucune invite ne contient ces mots.' : 'L’historique se remplit à chaque génération.' })]));
-    };
-    q.addEventListener('input', draw);
-    draw();
-    const clear = ui.btn('Tout effacer', () => { FX.promptHistory = []; save(); draw(); KS.toast('Historique effacé', 'ok', 1500); });
-    dlg = KS.modal({ title: 'Historique des invites', width: 720, body: h('div.kf-hbox', q, list), buttons: [{ label: 'Fermer', value: null }], left: [clear] });
-    setTimeout(() => q.focus(), 0);
-  }
+  /* ---------------------------------------------------------------- outils d'invite (module studio/prompt-tools.js) */
+  const { editWeight, findBar, cleanPrompts, SURPRISE_TIP, surprisePrompt, rememberPrompt, historyDialog } = KS.studioPromptTools({
+    FX, save, ebtn, getPeers: () => [CTX.t2i, EDIT], renderGenButtons: () => renderGenButtons(),
+  });
   // LoRA de l'invite : une puce par balise, poids réglable, fiche modifiable
   const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const loraRe = name => new RegExp('<lora:' + esc(name) + '(:[^>]*)?>', 'i');
@@ -951,7 +622,10 @@
       const l = cat && cat.loras.find(x => x.name === m[1]);
       const w = h('input.fx-num', { type: 'number', step: 0.05, value: m[2] === '' ? 1 : +m[2], title: 'Poids du LoRA dans l\'invite' });
       w.addEventListener('change', () => {
-        st.prompt = st.prompt.replace(m[0], `<lora:${m[1]}:${+w.value}>`); save();
+        const val = Number(w.value);
+        if (!Number.isFinite(val) || w.value.trim() === '') { w.value = m[2] === '' ? 1 : +m[2]; return; }
+        const at = m.index;
+        st.prompt = st.prompt.slice(0, at) + `<lora:${m[1]}:${val}>` + st.prompt.slice(at + m[0].length); save();
         if (c.promptTa) { c.promptTa.value = st.prompt; c.promptTa.dispatchEvent(new Event('input')); }
       });
       const edit = l ? ebtn('🛠️', 'Modifier la fiche du LoRA (activation text, poids préféré, aperçu…)', () => editLora(l), '.sm') : null;
@@ -986,9 +660,9 @@
       if (KS.animationBusy && !BUSY && !PREPARING) {
         g.replaceChildren(h('button.fx-generate', { text: 'Moteur utilisé par Animation Wallpaper Engine', disabled: true })); continue;
       }
-      if (BUSY || PREPARING) {
-        const stopping = BUSY ? BUSY.stopping : PREPARING.canceled;
-        const i = h('button.fx-interrupt', { text: stopping ? 'Interruption…' : 'Interrompre', title: 'Interrompre (Ctrl+Entrée ou Échap)', disabled: stopping }); i.addEventListener('click', interrupt);
+      if (BUSY || PREPARING || detailing) {
+        const stopping = BUSY ? BUSY.stopping : PREPARING ? PREPARING.canceled : false;
+        const i = h('button.fx-interrupt', { text: detailing ? 'Kane Detailer…' : stopping ? 'Interruption…' : 'Interrompre', title: 'Interrompre (Ctrl+Entrée ou Échap)', disabled: stopping || detailing }); i.addEventListener('click', interrupt);
         const s = h('button.fx-skip', { text: 'Passer l’image', title: 'Passer à l\'image suivante du lot (Alt+Entrée)' }); s.addEventListener('click', skip);
         g.replaceChildren(...(BUSY ? [i, s] : [i]));
       } else {
@@ -1024,9 +698,15 @@
     renderPills(c);
   }
   const rp = () => renderParams();
+  const samplingWarn = (st, sKey, scKey, allowSame = false) => SM.samplingWarn(cat, st, sKey, scKey, { allowSame, tbtn, onFix: () => { save(); renderParams(); } });
   function samplingRow(st) {
+    const sMiss = v => { const r = resolveSampler(v); return !r.ok ? 'indisponible' : r.hidden ? 'masqué dans Forge' : ''; };
+    const scMiss = v => resolveScheduler(v).ok ? '' : 'indisponible';
     return h('div.fx-col',
-      row2(select('Échantillonneur', cat.samplers, st, 'sampler_name', 'Sampling method'), select('Planificateur', cat.schedulers, st, 'scheduler', 'Schedule type')),
+      row2(
+        select('Échantillonneur', cat.samplers, st, 'sampler_name', 'Sampling method', () => rp(), { missingLabel: sMiss }),
+        select('Planificateur', cat.schedulers, st, 'scheduler', 'Schedule type', () => rp(), { missingLabel: scMiss })),
+      samplingWarn(st, 'sampler_name', 'scheduler', false),
       slider('Étapes', st, 'steps', 1, 150, 1, 'Sampling steps'));
   }
   function presetRow(st) {
@@ -1036,7 +716,7 @@
     inp.addEventListener('change', () => {
       FX.presetName = inp.value; save();
       const p = cat.presets[inp.value]; if (!p) return;
-      if (p.sampler) st.sampler_name = p.sampler; if (p.scheduler) st.scheduler = p.scheduler; if (p.steps) st.steps = +p.steps;
+      if (p.sampler) st.sampler_name = p.sampler; if (p.scheduler) st.scheduler = p.scheduler; if (p.steps != null) st.steps = clampSteps(p.steps, false);
       if (p.cfg) st.cfg_scale = +p.cfg; if (p.dcfg) st.distilled_cfg_scale = +p.dcfg;
       if (p.width && p.height) { st.width = +p.width; st.height = +p.height; if ('autoSize' in st) st.autoSize = false; }
       save(); renderParams();
@@ -1053,8 +733,19 @@
       h('datalist', { id }, ...names.map(n => h('option', { value: n })))), sv, del);
   }
   function seedRows(st, k) {
-    const out = [h('div.fx-seedrow', h('div.fx-seedv', { text: lastSeed[k] != null ? 'Aléatoire · dernière : ' + lastSeed[k] : 'Aléatoire à chaque génération', title: 'Une nouvelle graine est tirée à chaque génération' }),
-      check('Variations', st, 'seedExtra', 'Réglages de variation ; la graine reste aléatoire', rp))];
+    const lk = lockedSeed[k];
+    const seedInp = h('input.fx-in.fx-seed-in', { type: 'number', min: -1, step: 1, value: lk ? lk.seed : -1, title: 'Graine (-1 = aléatoire ; nombre ≥ 0 = graine fixe pour cette séance)' });
+    seedInp.addEventListener('change', () => {
+      const n = Number(seedInp.value);
+      lockedSeed[k] = seedInp.value.trim() !== '' && Number.isSafeInteger(n) && n >= 0 ? { seed: n, subseed: lk ? lk.subseed : -1 } : null;
+      rp();
+    });
+    const out = [h('div.fx-seedrow',
+      seedInp,
+      lastSeed[k] != null ? ebtn('↺', 'Verrouiller la dernière graine (' + lastSeed[k] + ')', () => { lockedSeed[k] = { seed: lastSeed[k], subseed: -1 }; rp(); }) : null,
+      lk ? ebtn('🎲', 'Revenir à une graine aléatoire', () => { lockedSeed[k] = null; rp(); }) : null,
+      h('div.fx-seedv', { text: lk ? 'Fixe (séance)' : lastSeed[k] != null ? 'Aléatoire · dernière : ' + lastSeed[k] : 'Aléatoire', title: lk ? 'Graine verrouillée pour cette séance' : 'Une nouvelle graine est tirée à chaque génération' }),
+      check('Variations', st, 'seedExtra', 'Réglages de variation ; la graine reste aléatoire sauf si verrouillée', rp))];
     if (st.seedExtra) {
       out.push(slider('Force de variation', st, 'subseed_strength', 0, 1, 0.01),
         row2(slider('Largeur d’origine', st, 'seed_resize_from_w', 0, 2048, 8, 'Resize seed from width'), slider('Hauteur d’origine', st, 'seed_resize_from_h', 0, 2048, 8, 'Resize seed from height')));
@@ -1069,7 +760,11 @@
     const s = st.kdraw;
     return acc('KaneDraw', st, 'kdraw', () => {
       const seed = h('input.fx-in', { type: 'number', min: -1, step: 1, value: s.seed2, title: 'Graine de la matière (-1 = une seule graine)' });
-      seed.addEventListener('change', () => { s.seed2 = Math.max(-1, Math.round(+seed.value) || -1); save(); renderParams(); });
+      seed.addEventListener('change', () => {
+        const n = Number(seed.value);
+        s.seed2 = seed.value.trim() !== '' && Number.isFinite(n) ? Math.max(-1, Math.round(n)) : -1;
+        save(); renderParams();
+      });
       const setSketch = (name, bytes) => { kdrawSketch = { name, b64: toB64(bytes) }; renderParams(); };
       const pickSketch = async () => {
         const files = await N.openDialog({ title: 'Image guide (pose, angle, cadrage, lumière)', multi: false, filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp'] }] });
@@ -1208,7 +903,10 @@
       row2(slider('Shift', st, 'hr_distilled_cfg', 1, 24, 0.5), slider('CFG', st, 'hr_cfg', 1, 24, 0.5, 'Hires CFG Scale')),
       row2(select('Modèle', [['Use same checkpoint', 'Même modèle'], ...cat.models.map(m => norm(m.title))], st, 'hr_checkpoint_name', 'Hires checkpoint'),
         field('VAE / encodeur', modulesPicker(st.hr_additional_modules, v => { st.hr_additional_modules = v.length ? v : ['Use same choices']; save(); rp(); }, { same: true }), 'Hires VAE / Text Encoder')),
-      row2(select('Échantillonneur', [['Use same sampler', 'Le même'], ...cat.samplers], st, 'hr_sampler_name', 'Hires sampling method'), select('Planificateur', [['Use same scheduler', 'Le même'], ...cat.schedulers], st, 'hr_scheduler', 'Hires schedule type')),
+      row2(
+        select('Échantillonneur', [['Use same sampler', 'Le même'], ...cat.samplers], st, 'hr_sampler_name', 'Hires sampling method', () => rp(), { missingLabel: v => { const r = resolveSampler(v, { allowSame: true }); return !r.ok ? 'indisponible' : r.hidden ? 'masqué dans Forge' : ''; } }),
+        select('Planificateur', [['Use same scheduler', 'Le même'], ...cat.schedulers], st, 'hr_scheduler', 'Hires schedule type', () => rp(), { missingLabel: v => resolveScheduler(v, { allowSame: true }).ok ? '' : 'indisponible' })),
+      samplingWarn(st, 'hr_sampler_name', 'hr_scheduler', true),
       text('', st, 'hr_prompt', { placeholder: 'Invite de la passe hires\n(vide : la même que la première passe)' }),
       text('', st, 'hr_negative_prompt', { placeholder: 'Invite négative de la passe hires\n(vide : la même que la première passe)' }),
       ...hrTilesBody(st),
@@ -1368,9 +1066,10 @@
       grid.replaceChildren(...list.map(l => {
         const edit = h('button.fx-card-edit', { text: '🛠️', title: 'Modifier la fiche (comme le bouton 🛠 de Forge)' });
         edit.addEventListener('click', e => { e.stopPropagation(); editLora(l); });
-        const card = h('div.fx-card' + (loraRe(l.name).test(FX[c.k].prompt) ? '.on' : ''), { 'data-lora': l.name, title: l.name + (l.description ? '\n' + l.description : '') + (l.trigger ? '\nActivation text : ' + l.trigger : '') + '\nPreferred weight : ' + (l.weight || 1) + (l.rel ? '\n' + l.rel + '\\' : '') },
+        const card = h('div.fx-card' + (loraRe(l.name).test(FX[c.k].prompt) ? '.on' : ''), { role: 'button', tabIndex: 0, 'data-lora': l.name, title: l.name + (l.description ? '\n' + l.description : '') + (l.trigger ? '\nActivation text : ' + l.trigger : '') + '\nPreferred weight : ' + (l.weight || 1) + (l.rel ? '\n' + l.rel + '\\' : '') },
           l.url ? h('img', { src: l.url, alt: '', loading: 'lazy' }) : h('div.fx-nopv', { text: 'NO PREVIEW' }), edit, h('div.fx-card-n', { text: l.alias || l.name }));
         card.addEventListener('click', () => toggleLora(c, l));
+        card.addEventListener('keydown', e => { if (e.target === card && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); toggleLora(c, l); } });
         return card;
       }));
       if (!list.length) grid.appendChild(h('div.fx-note', { text: cat.loras.length ? 'Aucun LoRA ne correspond.' : 'Aucun LoRA dans Forge.' }));
@@ -1422,8 +1121,10 @@
     const grid = h('div.fx-cards');
     for (const m of cat.models) {
       const on = norm(m.title) === norm(cat.current.model);
-      const card = h('div.fx-card' + (on ? '.on' : ''), { title: m.title }, m.url ? h('img', { src: m.url, alt: '' }) : h('div.fx-nopv', { text: 'NO PREVIEW' }), h('div.fx-card-n', { text: norm(m.title) }));
-      card.addEventListener('click', () => setOptions({ sd_model_checkpoint: m.title }, 'Checkpoint : ' + norm(m.title) + ' (chargé à la prochaine génération)'));
+      const card = h('div.fx-card' + (on ? '.on' : ''), { role: 'button', tabIndex: 0, title: m.title }, m.url ? h('img', { src: m.url, alt: '' }) : h('div.fx-nopv', { text: 'NO PREVIEW' }), h('div.fx-card-n', { text: norm(m.title) }));
+      const pick = () => setOptions({ sd_model_checkpoint: m.title }, 'Checkpoint : ' + norm(m.title) + ' (chargé à la prochaine génération)');
+      card.addEventListener('click', pick);
+      card.addEventListener('keydown', e => { if (e.target === card && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); pick(); } });
       grid.appendChild(card);
     }
     return h('div.fx-panel', grid);
@@ -1482,20 +1183,24 @@
   };
   async function uploadMask(d = i2iDoc) {
     if (!d) return KS.toast('Choisissez d’abord une image source', 'info');
-    const files = await N.openDialog({ title: 'Masque (blanc = à refaire)', multi: false, filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp'] }] });
-    if (!files || !files[0]) return;
-    const m = await KS.io.canvasFromEntry(files[0]);
-    const t = scaled(m, d.width, d.height), x = t.getContext('2d'), id = x.getImageData(0, 0, d.width, d.height), p = id.data;
-    for (let i = 0; i < p.length; i += 4) { const lum = (p[i] * 0.3 + p[i + 1] * 0.59 + p[i + 2] * 0.11) * p[i + 3] / 255; p[i] = 255; p[i + 1] = 32; p[i + 2] = 64; p[i + 3] = lum > 127 ? 255 : 0; }
-    x.putImageData(id, 0, 0);
-    paintZone(d, L => { L.ctx.clearRect(0, 0, L.canvas.width, L.canvas.height); L.ctx.drawImage(t, -L.x, -L.y); }, 'Masque chargé', 'mask');
+    try {
+      const files = await N.openDialog({ title: 'Masque (blanc = à refaire)', multi: false, filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp'] }] });
+      if (!files || !files[0]) return;
+      const m = await KS.io.canvasFromEntry(files[0]);
+      const t = scaled(m, d.width, d.height), x = t.getContext('2d'), id = x.getImageData(0, 0, d.width, d.height), p = id.data;
+      for (let i = 0; i < p.length; i += 4) { const lum = (p[i] * 0.3 + p[i + 1] * 0.59 + p[i + 2] * 0.11) * p[i + 3] / 255; p[i] = 255; p[i + 1] = 32; p[i + 2] = 64; p[i + 3] = lum > 127 ? 255 : 0; }
+      x.putImageData(id, 0, 0);
+      paintZone(d, L => { L.ctx.clearRect(0, 0, L.canvas.width, L.canvas.height); L.ctx.drawImage(t, -L.x, -L.y); }, 'Masque chargé', 'mask');
+    } catch (e) { KS.toast('Masque illisible : ' + (e.message || e), 'err', 5000); }
   }
   async function pickBatch() {
-    const files = await N.openDialog({ title: 'Images à traiter', multi: true, filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp'] }] });
-    if (!files || !files.length) return;
-    OUT.batch = [];
-    for (const f of files) OUT.batch.push({ name: f.name, canvas: await KS.io.canvasFromEntry(f) });
-    renderModeTools();
+    try {
+      const files = await N.openDialog({ title: 'Images à traiter', multi: true, filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp'] }] });
+      if (!files || !files.length) return;
+      OUT.batch = [];
+      for (const f of files) OUT.batch.push({ name: f.name, canvas: await KS.io.canvasFromEntry(f) });
+      renderModeTools();
+    } catch (e) { KS.toast('Import impossible : ' + (e.message || e), 'err', 5000); }
   }
   function renderModeTools() {
     const c = CTX.i2i, box = c.modes; if (!box) return;
@@ -1562,7 +1267,10 @@
     }
     return items;
   }
-  const releaseItems = o => { for (const it of o.items || []) if (it.url) URL.revokeObjectURL(it.url); };
+  const releaseItems = o => { for (const it of o.items || []) if (it.url && it.url.startsWith('blob:')) URL.revokeObjectURL(it.url); };
+  const trimOut = (o, max = 16) => {
+    while (o.items.length > max) { const x = o.items.pop(); if (x.url && x.url.startsWith('blob:')) URL.revokeObjectURL(x.url); }
+  };
   // Galerie de la séance : le PNG compressé et une vignette, pas l'image décodée (60 images 1856 × 1024 décodées
   // tenaient environ 1 Go de mémoire graphique, prise au moteur). L'image n'est décodée qu'au moment de s'en servir.
   function pushGallery(items) {
@@ -1572,7 +1280,7 @@
       const t = U.canvas(Math.max(1, Math.round(c.width * k)), Math.max(1, Math.round(c.height * k)));
       t.getContext('2d').drawImage(c, 0, 0, t.width, t.height);
       const g = { id: U.uid(), w: c.width, h: c.height, blob: it.bytes ? new Blob([it.bytes], { type: 'image/png' }) : null, canvas: null,
-        info: it.info, params: it.params, seed: it.seed, kind: it.kind, from: it.from, time: Date.now(), thumb: t.toDataURL('image/jpeg', 0.82) };
+        info: it.info, params: it.params, seed: it.seed, kind: it.kind, from: it.from, beforeId: it.before?.gid || null, time: Date.now(), thumb: t.toDataURL('image/jpeg', 0.82) };
       if (!g.blob) { g.canvas = c; U.blobFromCanvas(c).then(b => { if (b) { g.blob = b; g.canvas = null; } }); }
       SD.gallery.unshift(g); it.gid = g.id;
     }
@@ -1639,7 +1347,7 @@
     if (!textInfo) return;
     const I = KS.png.parseInfo(textInfo), P = I.params;
     st.prompt = I.prompt; st.negative_prompt = I.negative;
-    if (P.Steps) st.steps = +P.Steps;
+    if (P.Steps) st.steps = clampSteps(P.Steps, false);
     if (P.Sampler) st.sampler_name = P.Sampler;
     if (P['Schedule type']) st.scheduler = P['Schedule type'];
     if (P['CFG scale']) st.cfg_scale = +P['CFG scale'];
@@ -1660,8 +1368,11 @@
         if (kv.sketch != null && !kdrawSketch) KS.toast('Cette image a été faite avec une image guide : elle n’est pas dans ses paramètres, rechoisissez-la dans le panneau KaneDraw', 'info');
       }
       if (P['Hires upscale']) { st.enable_hr = true; st.hr_scale = +P['Hires upscale']; if (P['Denoising strength']) st.denoising_strength = +P['Denoising strength']; }
+      else st.enable_hr = false;
       if (P['Hires upscaler']) st.hr_upscaler = P['Hires upscaler'];
-      if (P['Hires steps']) st.hr_second_pass_steps = +P['Hires steps'];
+      st.hr_second_pass_steps = P['Hires steps'] != null ? clampSteps(P['Hires steps'], true) : 0;
+      st.hr_sampler_name = P['Hires sampler'] || 'Use same sampler';
+      st.hr_scheduler = P['Hires schedule type'] || 'Use same scheduler';
     } else if (P['Denoising strength']) st.denoising_strength = +P['Denoising strength'];
     if (st === FX[k]) save();
   }
@@ -1711,6 +1422,7 @@
       let bytes = await pngBytes(canvas);
       if (d.genInfo) bytes = KS.png.writeText(bytes, 'parameters', d.genInfo);
       OUT.t2i.items.unshift({ canvas, bytes, url: URL.createObjectURL(new Blob([bytes], { type: 'image/png' })), info: d.genInfo || '', kind: 'kanevas', from: d.name });
+      trimOut(OUT.t2i);
       OUT.t2i.sel = 0; FX.tab = 'txt2img';
     }
     save();
@@ -1741,27 +1453,29 @@
   function kdResult(key, it, r, info) {
     return fromPng(r.image).then(canvas => {
       const item = { canvas, bytes: r.image, url: URL.createObjectURL(new Blob([r.image], { type: 'image/png' })), info: (info ? info + '\n' : '') + r.info, kind: it.kind || 'txt2img', from: 'Kane Detailer',
-        kdZones: r.zones || null, kdReport: r.report || [], seed: it.seed, params: it.params, before: { canvas: it.canvas, info: it.info, seed: it.seed, from: it.from } };
-      const o = OUT[key] || OUT.t2i; o.items.unshift(item); o.sel = 0; pushGallery([item]); renderOut(key in OUT ? key : 't2i');
+        kdZones: r.zones || null, kdReport: r.report || [], seed: it.seed, params: it.params, before: { canvas: it.canvas, info: it.info, seed: it.seed, from: it.from, gid: it.gid } };
+      const o = OUT[key] || OUT.t2i; o.items.unshift(item); trimOut(o); o.sel = 0; pushGallery([item]); renderOut(key in OUT ? key : 't2i');
       return item;
     });
   }
   async function detailItem(key, it) {
     if (!it) return;
     if (!N || !N.forgeKaneDetail || !(cat && cat.kdInfo)) return KS.toast('Kane Detailer n’est pas dans ce moteur : mettez Kane OS à jour puis redémarrez le moteur du Studio.', 'err', 5000);
-    if (BUSY || PREPARING || detailing) return KS.toast('Attendez la fin de la génération en cours.', 'info', 2500);
-    const { st, info, payload: base } = await kdRequest(key, it);
-    const parts = st.kd.parts.length ? st.kd.parts : (cat.kdInfo.presets['Corps entier'] || []);
-    const payload = { ...base, parts };
-    detailing = true;
-    KS.toast('Kane Detailer : ' + parts.length + ' partie(s) en cours…', 'info', 4000);
+    if (KS.animationBusy) return KS.toast('Le moteur IA est réservé à Animation Wallpaper Engine. Attendez la fin de sa tâche.', 'info', 4000);
+    if (BUSY || PREPARING || detailing || KS.angleTab?.isBusy?.()) return KS.toast('Attendez la fin de la génération en cours.', 'info', 2500);
+    detailing = true; renderGenButtons();
     try {
+      if (await trainingRuns()) return;
+      const { st, info, payload: base } = await kdRequest(key, it);
+      const parts = st.kd.parts.length ? st.kd.parts : (cat.kdInfo.presets['Corps entier'] || []);
+      const payload = { ...base, parts };
+      KS.toast('Kane Detailer : ' + parts.length + ' partie(s) en cours…', 'info', 4000);
       const r = await N.forgeKaneDetail(url(), payload, it.bytes || await pngBytes(it.canvas));
       if (!r.ok) throw new Error(r.error);
       await kdResult(key, it, r, info);
       KS.toast(r.info, 'ok', 4000);
     } catch (e) { KS.toast('Kane Detailer : ' + e.message, 'err', 6000); }
-    finally { detailing = false; }
+    finally { detailing = false; renderGenButtons(); }
   }
   // « Voir les zones » : ce que Kane Detailer repeindrait (parties cochées), sans rien générer
   async function detectItem(key, it) {
@@ -1819,8 +1533,8 @@
       const res = (await toItems(r, 'txt2img', p)).filter(x => !x.grid)[0];
       if (!res) throw new Error('Forge n\'a renvoyé aucune image (génération interrompue ?)');
       res.params = snapParams(st); res.seed = seed;
-      res.before = { canvas: it.canvas, info: it.info, seed, from: it.from };
-      OUT.t2i.items.unshift(res); OUT.t2i.sel = 0; FX.tab = 'txt2img';
+      res.before = { canvas: it.canvas, info: it.info, seed, from: it.from, gid: it.gid };
+      OUT.t2i.items.unshift(res); trimOut(OUT.t2i); OUT.t2i.sel = 0; FX.tab = 'txt2img';
       render(); pushGallery([res]);
       compareBefore(res);
     } catch (e) { KS.toast('Comparaison impossible : ' + e.message, 'err', 7000); }
@@ -1884,18 +1598,20 @@
   // Refaire une zone (cadre du compte rendu) ou une zone peinte (masque) : une nouvelle image, les autres zones intactes
   async function redoZone(key, it, zone, mask = null) {
     if (!(N && N.forgeKaneRedo && cat && cat.kdInfo && cat.kdInfo.redo)) return KS.toast('Ce moteur ne sait pas refaire une zone : mettez à jour le moteur du Studio et redémarrez-le.', 'err', 5000);
-    if (BUSY || PREPARING || detailing) return KS.toast('Attendez la fin de la génération en cours.', 'info', 2500);
-    const { info, payload } = await kdRequest(key, it);
-    detailing = true;
-    const label = (cat.kdInfo.parts.find(p => p.key === zone.part) || {}).label || zone.part;
-    KS.toast('Kane Detailer : « ' + label + ' » repeinte de nouveau…', 'info', 4000);
+    if (KS.animationBusy) return KS.toast('Le moteur IA est réservé à Animation Wallpaper Engine. Attendez la fin de sa tâche.', 'info', 4000);
+    if (BUSY || PREPARING || detailing || KS.angleTab?.isBusy?.()) return KS.toast('Attendez la fin de la génération en cours.', 'info', 2500);
+    detailing = true; renderGenButtons();
     try {
+      if (await trainingRuns()) return;
+      const { info, payload } = await kdRequest(key, it);
+      const label = (cat.kdInfo.parts.find(p => p.key === zone.part) || {}).label || zone.part;
+      KS.toast('Kane Detailer : « ' + label + ' » repeinte de nouveau…', 'info', 4000);
       const r = await N.forgeKaneRedo(url(), { ...payload, part: zone.part, box: zone.box, force: zone.force }, it.bytes || await pngBytes(it.canvas), mask);
       if (!r.ok) throw new Error(r.error);
       await kdResult(key, it, r, info);
       KS.toast(r.info, 'ok', 4000);
     } catch (e) { KS.toast('Kane Detailer : ' + e.message, 'err', 6000); }
-    finally { detailing = false; }
+    finally { detailing = false; renderGenButtons(); }
   }
   // Peindre une zone : pinceau sur l'image, recette (partie) et force, puis Repeindre
   async function kdPaintZone(key, it) {
@@ -1945,7 +1661,7 @@
     const sub = key === 'i2i' ? 'img2img-images' : key === 'ex' ? 'extras-images' : 'txt2img-images';
     const items = OUT[key].items;
     const action = (label, fn, { enabled = !!it, primary = false, tip = '', icon } = {}) => {
-      const b = h('button.fx-abtn' + (primary ? '.primary' : ''), { type: 'button', title: tip || label });
+      const b = h('button.fx-abtn' + (primary ? '.primary' : ''), { type: 'button', title: tip || label, 'aria-label': label });
       if (icon) b.innerHTML = KS.icon(icon);
       b.append(h('span', { text: label })); b.disabled = !enabled; b.addEventListener('click', fn); return b;
     };
@@ -1979,9 +1695,11 @@
   C.sendToStudioItem = async it => {
     const bytes = it.bytes || await pngBytes(it.canvas);
     OUT.t2i.items.unshift({ ...it, bytes, url: URL.createObjectURL(new Blob([bytes], { type: 'image/png' })) });
+    trimOut(OUT.t2i);
     OUT.t2i.sel = 0; paramsTo('t2i', it); FX.tab = 'txt2img'; save(); await C.toggleStudio(true); render();
   };
   function progressBox() {
+    if (els.progImg && els.progImg._u) { URL.revokeObjectURL(els.progImg._u); els.progImg._u = null; }
     const bar = h('i'), txt = h('span', { text: 'En attente de Forge…' }), img = h('img.fx-live', { alt: '', hidden: true });
     Object.assign(els, { progBar: bar, progTxt: txt, progImg: img });
     return { box: h('div.fx-prog', h('div.fx-prog-bar', bar), txt), img };
@@ -2113,10 +1831,11 @@
     const o = OUT.t2i, i = o.items.findIndex(x => x.gid === g.id);
     if (i >= 0) { o.sel = i; o.board = false; return renderOut('t2i'); }
     const full = await galleryItem(g), bytes = g.blob ? new Uint8Array(await g.blob.arrayBuffer()) : null;
-    o.items.unshift({ canvas: full.canvas, bytes, url: g.blob ? URL.createObjectURL(g.blob) : full.canvas.toDataURL('image/png'), info: g.info, params: g.params, seed: g.seed, kind: g.kind, from: g.from, gid: g.id, before: g.before });
+    const before = g.before || (g.beforeId ? SD.gallery.find(x => x.id === g.beforeId) : null) || null;
+    o.items.unshift({ canvas: full.canvas, bytes, url: g.blob ? URL.createObjectURL(g.blob) : full.canvas.toDataURL('image/png'), info: g.info, params: g.params, seed: g.seed, kind: g.kind, from: g.from, gid: g.id, before });
     o.sel = 0; o.board = false;
     // les images revues s'ajoutent devant : au-delà de 16, les plus anciennes sont libérées (elles restent dans la séance)
-    while (o.items.length > 16) { const x = o.items.pop(); if (x.url && x.url.startsWith('blob:')) URL.revokeObjectURL(x.url); }
+    trimOut(o, 16);
     renderOut('t2i');
   }
   function stepFilm(dir) {
@@ -2182,23 +1901,34 @@
     }
     return [en, tags.join(' ')].filter(Boolean).join(' ');
   }
-  async function payloadFor(k, st, strictPrompt = false) {
+  async function payloadFor(k, st, strictPrompt = false, { useLock = true } = {}) {
     if (KS.animationBusy) throw new Error('Le moteur IA est réservé à Animation Wallpaper Engine. Attendez la fin de sa tâche.');
+    const strictCat = !!(cat && !cat.stale && Array.isArray(cat.allSamplers));
+    const sr = resolveSampler(st.sampler_name), scr = resolveScheduler(st.scheduler);
+    if (strictCat && !sr.ok) throw new Error(`Échantillonneur « ${sr.value} » introuvable dans ce moteur. Choisissez une méthode disponible dans Réglages.`);
+    if (strictCat && !scr.ok) throw new Error(`Planificateur « ${scr.value} » introuvable dans ce moteur. Choisissez un planificateur disponible dans Réglages.`);
+    const lk = useLock ? lockedSeed[k] : null;
+    const steps = clampSteps(st.steps, false);
     const p = {
       prompt: await english(st.prompt, strictPrompt), negative_prompt: await english(st.negative_prompt), styles: st.styles,
-      sampler_name: st.sampler_name, scheduler: st.scheduler, steps: +st.steps, width: +st.width, height: +st.height, n_iter: +st.n_iter, batch_size: +st.batch_size,
-      cfg_scale: +st.cfg_scale, distilled_cfg_scale: +st.distilled_cfg_scale, seed: -1, save_images: FX.saveImages !== false, send_images: true, alwayson_scripts: {},
+      sampler_name: sr.ok ? sr.value : st.sampler_name, scheduler: scr.ok ? scr.value : st.scheduler, steps, width: +st.width, height: +st.height, n_iter: +st.n_iter, batch_size: +st.batch_size,
+      cfg_scale: +st.cfg_scale, distilled_cfg_scale: +st.distilled_cfg_scale, seed: lk ? lk.seed : -1, save_images: FX.saveImages !== false, send_images: true, alwayson_scripts: {},
     };
-    if (st.seedExtra) Object.assign(p, { subseed: -1, subseed_strength: +st.subseed_strength, seed_resize_from_w: +st.seed_resize_from_w, seed_resize_from_h: +st.seed_resize_from_h });
-    if (k === 't2i' && st.enable_hr) Object.assign(p, {
-      enable_hr: true, hr_upscaler: st.hr_upscaler, hr_second_pass_steps: +st.hr_second_pass_steps, denoising_strength: +st.denoising_strength, hr_scale: +st.hr_scale,
-      hr_resize_x: +st.hr_resize_x, hr_resize_y: +st.hr_resize_y, hr_distilled_cfg: +st.hr_distilled_cfg, hr_cfg: +st.hr_cfg,
-      hr_checkpoint_name: st.hr_checkpoint_name || 'Use same checkpoint', hr_additional_modules: st.hr_additional_modules && st.hr_additional_modules.length ? st.hr_additional_modules : ['Use same choices'],
-      // « Use same … » : l'interface de Forge les traduit, son API non (« bad sampler name »)
-      hr_sampler_name: st.hr_sampler_name && st.hr_sampler_name !== 'Use same sampler' ? st.hr_sampler_name : undefined,
-      hr_scheduler: st.hr_scheduler && st.hr_scheduler !== 'Use same scheduler' ? st.hr_scheduler : undefined,
-      hr_prompt: await english(st.hr_prompt), hr_negative_prompt: await english(st.hr_negative_prompt),
-    });
+    if (st.seedExtra) Object.assign(p, { subseed: lk && lk.subseed >= 0 ? lk.subseed : -1, subseed_strength: +st.subseed_strength, seed_resize_from_w: +st.seed_resize_from_w, seed_resize_from_h: +st.seed_resize_from_h });
+    if (k === 't2i' && st.enable_hr) {
+      const hsr = resolveSampler(st.hr_sampler_name, { allowSame: true }), hscr = resolveScheduler(st.hr_scheduler, { allowSame: true });
+      if (strictCat && !hsr.ok) throw new Error(`Échantillonneur Hires « ${hsr.value} » introuvable dans ce moteur.`);
+      if (strictCat && !hscr.ok) throw new Error(`Planificateur Hires « ${hscr.value} » introuvable dans ce moteur.`);
+      Object.assign(p, {
+        enable_hr: true, hr_upscaler: st.hr_upscaler, hr_second_pass_steps: clampSteps(st.hr_second_pass_steps, true), denoising_strength: +st.denoising_strength, hr_scale: +st.hr_scale,
+        hr_resize_x: +st.hr_resize_x, hr_resize_y: +st.hr_resize_y, hr_distilled_cfg: +st.hr_distilled_cfg, hr_cfg: +st.hr_cfg,
+        hr_checkpoint_name: st.hr_checkpoint_name || 'Use same checkpoint', hr_additional_modules: st.hr_additional_modules && st.hr_additional_modules.length ? st.hr_additional_modules : ['Use same choices'],
+        // « Use same … » : l'interface de Forge les traduit, son API non (« bad sampler name »)
+        hr_sampler_name: hsr.value && hsr.value !== 'Use same sampler' ? hsr.value : undefined,
+        hr_scheduler: hscr.value && hscr.value !== 'Use same scheduler' ? hscr.value : undefined,
+        hr_prompt: await english(st.hr_prompt), hr_negative_prompt: await english(st.hr_negative_prompt),
+      });
+    }
     if (st.kd.enabled && st.kd.parts.length && cat && cat.kdInfo) p.alwayson_scripts['Kane Detailer'] = { args: [{ enabled: true, parts: st.kd.parts, forces: { ...st.kd.forces }, skip: k === 'i2i' && !!st.kd.skip, keep: +st.kd.keep, resolution: +st.kd.resolution, detail: +st.kd.detail || 0, upscale: +st.kd.upscale || 1, tries: +st.kd.tries || 1, repair: !!st.kd.repair, grain: +st.kd.grain || 0, glow: !!st.kd.glow, age: !!st.kd.age, autotag: st.kd.autotag !== false, soft: st.kd.soft !== false, wd: st.kd.wd !== false, small: st.kd.small !== false, redraw: st.kd.redraw !== false }] };
     if (k === 't2i' && st.sampler_name === 'KaneDraw' && cat && cat.kdrawInfo) {
       const s = st.kdraw;
@@ -2238,7 +1968,7 @@
     return !!r;
   }
   async function generate(k) {
-    if (BUSY || PREPARING) return;
+    if (BUSY || PREPARING || detailing || KS.angleTab?.isBusy?.()) return;
     CTX.i2i.finishStroke && CTX.i2i.finishStroke();
     const prep = PREPARING = { k, canceled: false };
     renderGenButtons();
@@ -2267,7 +1997,7 @@
   }
   // ✨ de Forge : la même image, refaite avec le hires fix (image de première passe)
   async function upscaleHires(it) {
-    if (!it || BUSY || PREPARING) return;
+    if (!it || BUSY || PREPARING || detailing || KS.angleTab?.isBusy?.()) return;
     const prep = PREPARING = { k: 't2i', canceled: false }; renderGenButtons();
     try {
       if (await trainingRuns() || prep.canceled) return;
@@ -2345,11 +2075,13 @@
     const ex = FX.ex, src = OUT.exSrc, d = D();
     const zone = h('div.fx-dropzone', src ? KS.preview.copyCanvas(src.canvas) : h('div', { text: 'Déposer l\'image ici, ou cliquer pour en choisir une' }));
     const pick = async () => {
-      const files = await N.openDialog({ title: 'Image à agrandir', multi: false, filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp'] }] });
-      if (files && files[0]) { OUT.exSrc = { canvas: await KS.io.canvasFromEntry(files[0]), name: files[0].name }; render(); }
+      try {
+        const files = await N.openDialog({ title: 'Image à agrandir', multi: false, filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp'] }] });
+        if (files && files[0]) { OUT.exSrc = { canvas: await KS.io.canvasFromEntry(files[0]), name: files[0].name }; render(); }
+      } catch (e) { KS.toast('Image illisible : ' + (e.message || e), 'err', 5000); }
     };
     if (src) KS.preview.mount(zone, zone.firstElementChild, { identity: src, width: src.canvas.width, height: src.canvas.height }); else zone.addEventListener('click', pick);
-    dropTo(zone, async f => { OUT.exSrc = { canvas: await KS.io.canvasFromEntry(f), name: f.name }; render(); });
+    dropTo(zone, async f => { try { OUT.exSrc = { canvas: await KS.io.canvasFromEntry(f), name: f.name }; render(); } catch (e) { KS.toast('Image illisible : ' + (e.message || e), 'err', 5000); } });
     const srcBtns = h('div.fx-outbtns', tbtn('Importer une image…', pick), tbtn('Depuis Retouche', () => { if (!d) return KS.toast('Aucun document ouvert', 'info'); OUT.exSrc = { canvas: d.composite(), name: d.name }; render(); }),
       src ? h('span.fx-info', { text: `${src.name} · ${src.canvas.width} × ${src.canvas.height}` }) : null);
     const ups = ['None', ...(cat ? cat.upscalers : [])];
@@ -2390,7 +2122,7 @@
   }
   const stamp = () => { const t = new Date(), p = n => String(n).padStart(2, '0'); return `${t.getFullYear()}${p(t.getMonth() + 1)}${p(t.getDate())}-${p(t.getHours())}${p(t.getMinutes())}${p(t.getSeconds())}`; };
   async function runExtras() {
-    if (BUSY || PREPARING) return;
+    if (BUSY || PREPARING || detailing || KS.angleTab?.isBusy?.()) return;
     const prep = PREPARING = { k: 'ex', canceled: false }; renderExGen();
     const items = [];
     try {
@@ -2429,11 +2161,13 @@
 
   /* ---------------------------------------------------------------- PNG Info */
   async function loadPng(entry) {
-    const data = entry.data instanceof Uint8Array ? entry.data : new Uint8Array(entry.data);
-    const chunks = await KS.png.readText(data);
-    const canvas = await KS.io.canvasFromEntry({ name: entry.name, data });
-    OUT.png = { canvas, name: entry.name, text: chunks.parameters || '', chunks, bytes: data };
-    render();
+    try {
+      const data = entry.data instanceof Uint8Array ? entry.data : new Uint8Array(entry.data);
+      const chunks = await KS.png.readText(data);
+      const canvas = await KS.io.canvasFromEntry({ name: entry.name, data });
+      OUT.png = { canvas, name: entry.name, text: chunks.parameters || '', chunks, bytes: data };
+      render();
+    } catch (e) { KS.toast('Image illisible : ' + (e.message || e), 'err', 5000); }
   }
   function pngTab() {
     const o = OUT.png, d = D();
@@ -2470,8 +2204,7 @@
         check('Enregistrer les images comme Forge (dossiers output\\txt2img-images, img2img-images…)', FX, 'saveImages', 'Avec leurs paramètres (PNG Info), comme l\'interface de Forge'),
         select('Aperçu en direct pendant la génération', [['net', 'Net : décodé par le VAE, même taille que le résultat'], ['fast', 'Rapide : petite image approximative'], ['off', 'Désactivé']],
           { get v() { return FX.livePreview === false ? 'off' : FX.previewMode === 'fast' ? 'fast' : 'net'; }, set v(x) { FX.livePreview = x !== 'off'; FX.previewMode = x === 'fast' ? 'fast' : 'net'; save(); } }, 'v',
-          'Net coûte environ 10 % de temps en plus (un décodage toutes les quelques étapes)'),
-        check('Masquer le calque Zone IA / Croquis IA après une génération', { v: KS.prefs.hideAfterGen !== false }, 'v', '', v => { KS.prefs.hideAfterGen = v; KS.prefs.save(); })),
+          'Net coûte environ 10 % de temps en plus (un décodage toutes les quelques étapes)')),
       pane('Dossiers',
         h('div.fx-outbtns', tbtn('Images de Forge (output)', () => N.openForgeOutput('')), tbtn('Images d\'Extras (output\\kanevas)', () => N.openOutputs())),
         h('div.fx-info', { text: cat && cat.dirs ? 'Forge : ' + cat.dirs.data : 'Forge : dossier lu au premier démarrage du moteur.' })));
@@ -2572,6 +2305,7 @@
   };
   C.editorDraw = async () => {
     if (BUSY || PREPARING) return interrupt();
+    if (detailing || KS.angleTab?.isBusy?.()) return KS.toast('Attendez la fin de l’opération en cours dans le Studio.', 'info', 2500);
     const d = D(), mode = FX.editor.target, st = clone(FX.t2i), options = clone(FX.editor);
     // Garder les réseaux actifs, jamais la scène précédente ni ses mots déclencheurs.
     const tags = st.prompt.match(/<(?:lora|lyco):[^>]+>/gi) || [];
@@ -2586,7 +2320,7 @@
       if (await trainingRuns() || prep.canceled) return;
       if (!(await ensureCat()) || prep.canceled) return;
       const p = await payloadFor('t2i', { ...st, enable_hr: false, script: 'None',
-        kd: mode === 'selection' ? { ...st.kd, enabled: false } : st.kd, n_iter: 1, batch_size: U.clamp(+options.variants || 1, 1, 4) }, true);
+        kd: mode === 'selection' ? { ...st.kd, enabled: false } : st.kd, n_iter: 1, batch_size: U.clamp(+options.variants || 1, 1, 4) }, true, { useLock: false });
       let initBytes = null, maskBytes = null;
       if (alpha) {
         Object.assign(p, { denoising_strength: U.clamp(+options.strength || 0.5, 0.4, 0.6), resize_mode: 0, mask_blur: 4,
@@ -2627,7 +2361,7 @@
     const kind = job.txt ? 'txt2img' : job.mask ? 'inpaint' : 'img2img';
     const items = res.variants.map((c, i) => ({ canvas: c, info: (res.infos || [])[i] || '', kind }));
     pushGallery(items);
-    if (KS.prefs.autoSave !== false && N && N.saveOutput) for (let i = 0; i < items.length; i++) {
+    if (FX.saveImages !== false && KS.prefs.autoSave !== false && N && N.saveOutput) for (let i = 0; i < items.length; i++) {
       try { let bytes = await pngBytes(items[i].canvas); if (items[i].info) bytes = KS.png.writeText(bytes, 'parameters', items[i].info); await N.saveOutput(kind, `${stamp()}-${i}.png`, bytes); } catch { /* facultatif */ }
     }
   };
@@ -2659,7 +2393,7 @@
     await setOptions({ sd_model_checkpoint: m.title }, 'Checkpoint : ' + norm(m.title) + ' (chargé à la prochaine génération)');
   };
   KS.studioApi = {
-    isBusy: () => !!(BUSY || PREPARING),
+    isBusy: () => !!(BUSY || PREPARING || detailing || KS.angleTab?.isBusy?.()),
     interrupt,
     addToPrompt: async (text) => { const st = FX.t2i; st.prompt = (st.prompt ? st.prompt.replace(/\s+$/, '') + ' ' : '') + text; save(); FX.tab = 'txt2img'; await C.toggleStudio(true); if (N.forgeRefreshLoras && KS.engine && KS.engine.ready()) { await N.forgeRefreshLoras(url()); await loadCat(); } render(); },
     reloadCat: loadCat, cat: () => cat, selected: () => selItem('t2i'),
@@ -2681,8 +2415,11 @@
       if (checkpoint) await setOptions({ sd_model_checkpoint: checkpoint.title }, 'Checkpoint : ' + norm(checkpoint.title));
       applyInfoTo('t2i', info);
       const st = FX.t2i;
-      if (p.Seed && Number.isSafeInteger(Number(p.Seed))) st.seed = Number(p.Seed);
-      if (p['Variation seed'] && Number.isSafeInteger(Number(p['Variation seed']))) st.subseed = Number(p['Variation seed']);
+      const seed = p.Seed != null && Number.isSafeInteger(Number(p.Seed)) && Number(p.Seed) >= 0 ? Number(p.Seed) : -1;
+      const subseed = p['Variation seed'] != null && Number.isSafeInteger(Number(p['Variation seed'])) && Number(p['Variation seed']) >= 0 ? Number(p['Variation seed']) : -1;
+      lockedSeed.t2i = seed >= 0 ? { seed, subseed } : null;
+      if (seed >= 0) st.seed = seed;
+      if (subseed >= 0) st.subseed = subseed;
       FX.tab = 'txt2img'; save(); render();
     },
     // une image venue d'un autre espace (sortie ComfyUI…) vers img2img, Inpaint, Extras ou txt2img
@@ -2713,6 +2450,7 @@
   /* ---------------------------------------------------------------- bascule Édition ⇄ Studio IA */
   C.studioGenerate = () => {
     if (BUSY || PREPARING) return interrupt();
+    if (detailing || KS.angleTab?.isBusy?.()) return;
     if (!SD.on) return C.sendToStudio('img2img');
     if (FX.tab === 'extras') return runExtras();
     if (FX.tab === 'txt2img' || FX.tab === 'img2img') return generate(FX.tab === 'img2img' ? 'i2i' : 't2i');
@@ -2729,6 +2467,7 @@
     } else {
       CTX.i2i.finishStroke && CTX.i2i.finishStroke();
       CTX.i2i.finishStroke = null; CTX.i2i.paintDraw = null;
+      KS.angleTab?.dispose?.();
       if (root) { root.replaceChildren(); root.className = ''; }
       for (const c of Object.values(CTX)) { c.left = null; c.genbox = null; c.promptTa = null; c.modes = null; }
       els.out = null; els.i2iOut = null;

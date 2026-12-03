@@ -11,8 +11,10 @@ const FORK = /github\.com[/:]Kaynegiordano\/sd-webui-forge-classic(\.git)?\/?$/i
 const PACKAGES = ['requirements_versions.txt', 'requirements.txt'];
 
 function git(dir, args, timeout = 120000) {
-  return new Promise((resolve, reject) => execFile('git', ['-c', 'core.longpaths=true', ...args], { cwd: dir, windowsHide: true, timeout, encoding: 'utf8', maxBuffer: 1 << 24 },
-    (e, out, err) => e ? reject(Object.assign(e, { out: String(err || out || '').trim() })) : resolve(String(out).trim())));
+  return new Promise((resolve, reject) => execFile('git', ['-c', 'core.longpaths=true', ...args], {
+    cwd: dir, windowsHide: true, timeout, encoding: 'utf8', maxBuffer: 1 << 24,
+    env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+  }, (e, out, err) => e ? reject(Object.assign(e, { out: String(err || out || '').trim() })) : resolve(String(out).trim())));
 }
 
 async function updateStudio(dir, log = () => {}, { fetchTimeout = 20000, fork = FORK } = {}) {

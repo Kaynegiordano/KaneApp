@@ -125,6 +125,7 @@
     tex.colorSpace = T.NoColorSpace; tex.minFilter = T.LinearMipmapLinearFilter; tex.magFilter = T.LinearFilter; tex.anisotropy = 8; tex.generateMipmaps = true;
     const uniforms = () => ({ map: { value: tex }, texSize: { value: new T.Vector2(S.src.width, S.src.height) }, base: { value: 1 }, showMask: { value: P.showMask ? 1 : 0 } });
     S.tex && S.tex.dispose(); S.tex = tex;
+    for (const m of [S.matView, S.matColor, S.matMask]) m && m.dispose();
     S.matView = new T.ShaderMaterial({ uniforms: uniforms(), vertexShader: VERT, side: T.DoubleSide,
       fragmentShader: `uniform sampler2D map; uniform float showMask; ${STRETCH}
         void main() { vec4 c = texture2D(map, vUv); float s = stretched() * showMask; gl_FragColor = vec4(mix(c.rgb, vec3(1.0, 0.1, 0.75), s * 0.6), 1.0); }` });
@@ -253,6 +254,9 @@
   }
   async function generate() {
     if (!S.src || !S.mesh || S.busy) return;
+    if (KS.animationBusy) return KS.toast('Le moteur IA est réservé à Animation Wallpaper Engine. Attendez la fin de sa tâche.', 'info', 4000);
+    if (KS.studioApi?.isBusy?.()) return KS.toast('Attendez la fin de la génération en cours dans le Studio.', 'info', 3000);
+    if (await KS.trainingRunning?.()) return;
     const prompt = (P.prompt || '').trim();
     if (!prompt) return KS.toast('Décrivez l’image (ou reprenez l’invite de l’image) : Forge s’en sert pour repeindre les zones découvertes', 'info', 5000);
     const forge = await G.forge(true);
@@ -266,7 +270,7 @@
       let pos = prompt;
       if (G.looksFrench(pos)) { const en = await G.toEnglish(pos); if (en) pos = en; }
       // taille de l'image (jusqu'à 2,2 Mpx) : Forge repeint au même niveau de détail que le dessin
-      const st = { ...G.settings(), prompt: pos, negative: (P.negative || '').trim(), sampler: P.sampler, scheduler: P.scheduler, steps: U.clamp(+P.steps || 22, 1, 150),
+      const st = { ...G.settings(), prompt: pos, negative: (P.negative || '').trim(), sampler: P.sampler, scheduler: P.scheduler, steps: U.clamp(Math.round(+P.steps) || 22, 1, 150),
         cfg: src.cfg || G.settings().cfg, extra: { distilled_cfg_scale: src.shift || +G.settings().shift || 3 },
         strength: P.strength, count: P.count, maskBlur: 4, fill: 1, megapixels: U.clamp(W * H / 1048576, 0.6, 2.2) };
       let res = { variants: [v.color] };
@@ -275,7 +279,10 @@
       if (P.unify > 0) {
         const all = U.canvas(W, H); const ax = all.getContext('2d'); ax.fillStyle = '#000'; ax.fillRect(0, 0, W, H);
         const again = [];
-        for (const c of out) again.push(compose(c, (await G.forgeGenerate(c, all, B, { ...st, strength: P.unify, count: 1, maskBlur: 0 }, true)).variants[0], all));
+        for (const c of out) {
+          const gen = (await G.forgeGenerate(c, all, B, { ...st, strength: P.unify, count: 1, maskBlur: 0 }, true)).variants[0];
+          again.push(gen.width === W && gen.height === H ? gen : scaled(gen, W, H));
+        }
         out = again;
       }
       S.result = { variants: out, i: 0, info: (res.infos && res.infos[0]) || S.info, holes: v.holes };
@@ -295,7 +302,7 @@
 
   /* ---------------------------------------------------------------- image source */
   async function setSource(canvas, name, info) {
-    if (!canvas) return;
+    if (!canvas || S.busy) return;
     if (!(await depthReady())) return;
     S.busy = true; S.result = null; renderSide(); showResult();
     try {
@@ -314,13 +321,15 @@
   const scaled = (src, w, hh) => { const c = U.canvas(w, hh), x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(src, 0, 0, w, hh); return c; };
   async function fromDoc() { const d = D(); if (!d) return KS.toast('Aucun document ouvert dans Retouche', 'info'); await setSource(d.composite(), d.name, d.genInfo); }
   async function fromFile(entry) {
-    if (!entry) {
-      const files = N && N.openDialog ? await N.openDialog({ title: 'Image à tourner', multi: false, filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp'] }] }) : null;
-      entry = files && files[0]; if (!entry) return;
-    }
-    const canvas = await KS.io.canvasFromEntry(entry);
-    let info = ''; try { info = (await KS.png.readText(new Uint8Array(entry.data))).parameters || ''; } catch { /* pas un PNG */ }
-    await setSource(canvas, entry.name, info);
+    try {
+      if (!entry) {
+        const files = N && N.openDialog ? await N.openDialog({ title: 'Image à tourner', multi: false, filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp'] }] }) : null;
+        entry = files && files[0]; if (!entry) return;
+      }
+      const canvas = await KS.io.canvasFromEntry(entry);
+      let info = ''; try { info = (await KS.png.readText(new Uint8Array(entry.data))).parameters || ''; } catch { /* pas un PNG */ }
+      await setSource(canvas, entry.name, info);
+    } catch (e) { KS.toast('Image illisible : ' + (e.message || e), 'err', 5000); }
   }
   async function fromStudio() {
     const it = KS.studioApi && KS.studioApi.selected();
@@ -429,13 +438,33 @@
     side.scrollTop = sc;
   }
 
+  function releaseOffscreen() {
+    if (ro) { ro.disconnect(); ro = null; }
+    if (raf) { cancelAnimationFrame(raf); raf = 0; }
+    if (R2) { try { R2.dispose(); } catch {} R2 = null; }
+  }
+  function dispose() {
+    releaseOffscreen();
+    if (S.mesh) { S.mesh.geometry?.dispose(); S.scene?.remove(S.mesh); S.mesh = null; }
+    for (const m of [S.matView, S.matColor, S.matMask]) m && m.dispose();
+    S.matView = S.matColor = S.matMask = null;
+    if (S.tex) { S.tex.dispose(); S.tex = null; }
+    if (S.orbit) { S.orbit.dispose(); S.orbit = null; }
+    if (S.renderer) { try { S.renderer.dispose(); } catch {} S.renderer = null; }
+    S.scene = S.camera = S.pivot = null;
+    root = view = side = null;
+  }
+
   KS.angleTab = {
     async render(el) {
       root = el;
       el.replaceChildren(h('div.fx-note', { text: 'Chargement…' }));
       try { await load(); } catch (e) { el.replaceChildren(h('div.fx-note', { text: 'Angle indisponible : ' + e.message })); return; }
       if (root !== el || !el.isConnected) return;
-      if (!S.renderer) setupScene();
+      if (!S.renderer) {
+        setupScene();
+        if (S.src && S.grid) { materials(); buildMesh(); }
+      }
       view = h('div.ag-view', h('div.ag-frame', S.renderer.domElement, h('img.ag-res', { alt: '', hidden: true })),
         S.src ? null : h('div.ag-empty', { text: 'Déposez une image ici, ou choisissez-la à droite' }));
       view.addEventListener('dragover', e => e.preventDefault());
@@ -447,6 +476,9 @@
       if (S.mesh) applyCamera();
       if (!raf) raf = requestAnimationFrame(loop);
     },
+    onLeave: releaseOffscreen,
+    dispose,
+    isBusy: () => !!S.busy,
     // pour les tests
     get state() { return S; }, prefs: P, setSource, renderView, generate, applyCamera,
   };

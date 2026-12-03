@@ -407,10 +407,11 @@ const forgeBase = url => {
 // Mémoire graphique : le moteur du Studio garde son modèle chargé (près de 9 Go) entre deux générations. Après le délai
 // choisi sans génération (jauge VRAM, Préférences), Kanevas le décharge ; la génération suivante le recharge et l'ouverture
 // du Studio le préchauffe. Le Forge de Kane OS (externe) n'est jamais déchargé automatiquement.
-const GPU_WORK = /^\/sdapi\/v1\/(txt2img|img2img|extra-single-image|reload-checkpoint)$/;
+const GPU_WORK = /^(?:\/sdapi\/v1\/(?:txt2img|img2img|extra-single-image|reload-checkpoint)|\/kane-detailer\/v1\/(?:detail|redo|detect|hands\/train)|\/kane-multidiffusion\/v1\/prompts)$/;
+const ANIMATION_BLOCKED = /^(?:\/sdapi\/v1\/(?:txt2img|img2img|extra-single-image|options|reload-checkpoint)|\/kane-detailer\/v1\/(?:detail|redo|detect|hands\/train)|\/kane-multidiffusion\/v1\/prompts)$/;
 const vram = { idleMin: 0, lastWork: Date.now(), unloaded: false };
 async function forgeCall(base, route, body, timeout = 600000) {
-  if (animationBusy && body && /^\/sdapi\/v1\/(txt2img|img2img|extra-single-image|options|reload-checkpoint)$/.test(route)) throw new Error('Le moteur IA est réservé à Animation Wallpaper Engine. Attendez la fin de sa tâche.');
+  if (animationBusy && body && ANIMATION_BLOCKED.test(route)) throw new Error('Le moteur IA est réservé à Animation Wallpaper Engine. Attendez la fin de sa tâche.');
   if (GPU_WORK.test(route)) { vram.lastWork = Date.now(); vram.unloaded = false; }
   const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), timeout);
   try {
@@ -573,6 +574,10 @@ const catalogHandler = forgeHandler(async base => {
   const dirs = owned.active ? { data: owned.components.studio.directory, models: owned.models, lora: path.join(owned.models, 'Lora') }
     : { data: flags.data_dir || '', models: flags.model_ref || '', lora: flags.lora_dir || '' };
   if (dirs.data) { forgeDirs = dirs; try { fs.writeFileSync(path.join(app.getPath('userData'), 'forge-dirs.json'), JSON.stringify(dirs)); } catch { /* rien */ } }
+  const hiddenSamplers = new Set((Array.isArray(opt.hide_samplers) ? opt.hide_samplers : []).map(x => String(x || '').toLowerCase()));
+  const allSamplers = (samplers || []).filter(x => x && x.name).map(x => ({ name: x.name, aliases: Array.isArray(x.aliases) ? x.aliases : [] }));
+  const visibleSamplers = allSamplers.filter(x => !hiddenSamplers.has(x.name.toLowerCase()));
+  const schedulerMeta = (schedulers || []).filter(x => x && (x.label || x.name)).map(x => ({ name: x.name || x.label, label: x.label || x.name, aliases: Array.isArray(x.aliases) ? x.aliases : [] }));
   return {
     kdInfo, kdrawInfo, kmdInfo, upscalers, dirs,
     models: (models || []).map(m => ({ title: m.title, name: m.model_name, file: m.filename, preview: thumb(m.filename) })),
@@ -580,7 +585,9 @@ const catalogHandler = forgeHandler(async base => {
     scripts, latent: (latent || []).map(x => x.name).filter(Boolean), defaults,
     dtype: opt.forge_unet_storage_dtype || 'Automatic', resStep: +opt.res_step || 64, defaultWeight: +opt.extra_networks_default_multiplier || 1,
     modules: (modules || []).map(m => ({ name: m.model_name, path: m.filename, kind: kind(m.filename) })),
-    samplers: (samplers || []).map(x => x.name), schedulers: (schedulers || []).map(x => x.label || x.name),
+    samplers: (visibleSamplers.length ? visibleSamplers : allSamplers).map(x => x.name),
+    allSamplers, hiddenSamplers: [...hiddenSamplers],
+    schedulers: schedulerMeta.map(x => x.label), schedulerMeta,
     loras: outLoras, presets,
     current: { model: opt.sd_model_checkpoint, modules: opt.forge_additional_modules || [] },
   };
@@ -830,9 +837,15 @@ ipcMain.handle('engine-status', async () => {
   return engineStatus();
 });
 ipcMain.handle('engine-profiles', () => { const d = engineDirs(); return { data: d.data, profiles: d.profiles.map(p => ({ id: p.id, name: p.name, args: p.args })) }; });
+let engineStartPromise = null;
 ipcMain.handle('engine-start', (_e, profileId) => engineStart(profileId));
 async function engineStart(profileId) {
   if (engine.state === 'ready' || engine.state === 'starting') return engineStatus();
+  if (engineStartPromise) return engineStartPromise;
+  engineStartPromise = engineStartImpl(profileId).finally(() => { engineStartPromise = null; });
+  return engineStartPromise;
+}
+async function engineStartImpl(profileId) {
   const d = engineDirs();
   // moteur resté actif (Kanevas fermé brutalement) : on le reprend, il pourra être arrêté
   if (await ping('http://127.0.0.1:' + ENGINE_PORT, 1200)) {
@@ -873,6 +886,12 @@ async function engineStart(profileId) {
   engine.pid = child.pid;
   const onData = buf => String(buf).split(/\r?\n|\r/).forEach(l => { if (l.trim()) engineLog(l.slice(0, 400)); });
   child.stdout.on('data', onData); child.stderr.on('data', onData);
+  child.on('error', err => {
+    if (engine.pid !== child.pid && engine.startedAt !== token) return;
+    engine.pid = null;
+    if (engine.state !== 'off') { engine.state = 'error'; engine.error = 'Impossible de démarrer le moteur : ' + (err.message || err); }
+    engineEmit();
+  });
   child.on('exit', code => {
     if (engine.pid !== child.pid) return;
     engine.pid = null;
@@ -885,7 +904,7 @@ async function engineStart(profileId) {
     const t0 = Date.now();
     while (engine.pid === child.pid && engine.state === 'starting') {
       if (await ping(engine.url, 1500)) { engine.state = 'ready'; engineLog('Moteur prêt en ' + Math.round((Date.now() - t0) / 1000) + ' s'); engineEmit(); return; }
-      if (Date.now() - t0 > 6 * 60 * 1000) { engine.state = 'error'; engine.error = 'Le moteur ne répond pas après 6 minutes'; engineEmit(); return; }
+      if (Date.now() - t0 > 6 * 60 * 1000) { engineKill(); engine.state = 'error'; engine.error = 'Le moteur ne répond pas après 6 minutes'; engineEmit(); return; }
       await new Promise(r => setTimeout(r, 500));
       if ((Date.now() - t0) % 5000 < 500) engineEmit();
     }
@@ -901,8 +920,9 @@ function pidOnPort(port) {
   } catch { return null; }
 }
 function engineKill() {
-  if (!engine.ours || !engine.pid) return;
-  try { require('child_process').execFileSync('taskkill', ['/PID', String(engine.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }); } catch { /* déjà arrêté */ }
+  const pid = engine.pid || (engine.ours ? pidOnPort(ENGINE_PORT) : null);
+  if (!engine.ours || !pid) return;
+  try { require('child_process').execFileSync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }); } catch { /* déjà arrêté */ }
   engine.pid = null;
 }
 ipcMain.handle('engine-stop', (_e, explicit) => {

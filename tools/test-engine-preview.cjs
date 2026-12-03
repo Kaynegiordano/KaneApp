@@ -4,7 +4,7 @@ const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
 const source = fs.readFileSync(path.join(__dirname, '../main.js'), 'utf8');
-const code = source.slice(source.indexOf('function ensureEnginePatches(dir)'), source.indexOf('const engineLog ='));
+const code = source.slice(source.indexOf('function disableReplacedExtensions(dir)'), source.indexOf('const engineLog ='));
 const context = { fs, path, engineLog() {} };
 vm.createContext(context);
 vm.runInContext(code, context);

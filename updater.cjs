@@ -25,7 +25,8 @@ module.exports = function setupUpdater(getWin) {
     autoUpdater.on('download-progress', p => set({ status: 'downloading', percent: Math.round(p.percent), version: state.version }));
     autoUpdater.on('update-downloaded', i => set({ status: 'ready', version: i.version }));
     autoUpdater.on('error', e => set({ status: 'error', error: String((e && e.message) || e).split('\n')[0] }));
-  }
+    return autoUpdater;
+  };
 
   ipcMain.handle('app-version', () => ({ version: app.getVersion(), packaged: enabled }));
   ipcMain.handle('update-state', () => state);
