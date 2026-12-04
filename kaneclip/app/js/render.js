@@ -218,7 +218,10 @@
         // le placement du plan (étape 5) : une coupe à 13/24 s rendue à 60 i/s tombe entre deux images, et la
         // dernière image du plan précédent restait vide.
         const t0 = tick(layer.T0), t1 = tick(layer.T0 + layer.Ld);
-        lines.push(`[${cur}][${layer.label}]overlay=x='${esc(layer.x)}':y='${esc(layer.y)}':eof_action=pass:format=rgb:enable='between(t\\,${f4((t0 - 0.5) * fr)}\\,${f4((t1 - 0.5) * fr)})'[${next}]`);
+        // eof_action=repeat : si la source finit 1 ou 2 images avant t1 (arrondi de cadence, durée du conteneur ou
+        // fichier IA sans boucle), la dernière image du plan tient jusqu'à la fin exacte de sa fenêtre enable, sans
+        // laisser passer le fond noir [base]. À t1, enable coupe proprement le calque.
+        lines.push(`[${cur}][${layer.label}]overlay=x='${esc(layer.x)}':y='${esc(layer.y)}':eof_action=repeat:format=rgb:enable='between(t\\,${f4((t0 - 0.5) * fr)}\\,${f4((t1 - 0.5) * fr)})'[${next}]`);
         cur = next;
         // fondu au blanc : voile blanc au-dessus de la piste
         if (ev.transition === 'flash' && ev.fadeIn > 0) {
@@ -447,14 +450,15 @@
       aout = n;
     }
 
-    // sortie vidéo finale
+    // sortie vidéo finale : coupe sur la même grille d'images tick(D) que les fenêtres enable des plans
     let vfinal = null;
     if (vout) {
       const n = L('vo');
+      const endFrame = Math.max(1, tick(D));
       if (o.gif) {
-        lines.push(`[${vout}]trim=duration=${f4(D)},format=rgb24,split[gs1][gs2];[gs1]palettegen=stats_mode=diff[gpal];[gs2][gpal]paletteuse=dither=sierra2_4a[${n}]`);
+        lines.push(`[${vout}]trim=end_frame=${endFrame},format=rgb24,split[gs1][gs2];[gs1]palettegen=stats_mode=diff[gpal];[gs2][gpal]paletteuse=dither=sierra2_4a[${n}]`);
       } else {
-        lines.push(`[${vout}]trim=duration=${f4(D)},scale=out_color_matrix=bt709:out_range=tv,format=${o.pixfmt || 'yuv420p'}[${n}]`);
+        lines.push(`[${vout}]trim=end_frame=${endFrame},scale=out_color_matrix=bt709:out_range=tv,format=${o.pixfmt || 'yuv420p'}[${n}]`);
       }
       vfinal = n;
     }
