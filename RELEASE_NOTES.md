@@ -1,3 +1,7 @@
+# 1.52.2 — Montage : suppression de l'image noire en fin de plan au rendu
+
+- **Montage** : la dernière image d'un plan vidéo ne laisse plus apparaître une image noire (`eof_action=repeat` jusqu'à la coupe exacte de sa fenêtre) lorsque la source se termine juste avant l'image suivante (par exemple un plan à 24 i/s placé sur un projet à 30 i/s ou rendu à 60 i/s avec traitement IA, ou un décalage de durée audio/conteneur), et la découpe finale est alignée sur la grille exacte du rendu (`trim=end_frame`).
+
 # 1.52.1 — Studio IA : fiabilité, échantillonnage et mémoire
 
 - **Studio IA** : le bouton *Chercher dans l’invite* (`🔍`) réapparaît dans la barre d’outils du compositeur, le verrou GPU couvre désormais Kane Detailer et Angle 3D (plus de conflit avec Animation ou une autre génération), et la graine fixe de séance (dont la reprise depuis la bibliothèque Projet) est respectée sans bloquer les séances suivantes.
