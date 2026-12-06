@@ -25,7 +25,12 @@
     inp.onchange = async () => { for (const f of inp.files) await io.openFile(f); inp.value = ''; };
     inp.click();
   };
+  const VIDEO_EXT = ['mp4', 'mov', 'mkv', 'webm', 'avi', 'm4v'];
   io.openPath = async p => {
+    if (VIDEO_EXT.includes(ext(p)) && KS.suite && typeof KS.suite.toVideo === 'function') {
+      try { await KS.suite.toVideo({ path: p }); return; }
+      catch (e) { KS.toast('Impossible d\'ouvrir la vidéo dans Montage : ' + (e.message || e), 'err', 4500); return; }
+    }
     const f = await KS.native.readFile(p);
     if (f.error) { KS.toast('Impossible d\'ouvrir : ' + f.error, 'err', 4000); io.forgetRecent(p); return; }
     await io.openEntry(f);

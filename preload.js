@@ -83,6 +83,7 @@ contextBridge.exposeInMainWorld('ksNative', {
   toggleDevTools: () => ipcRenderer.send('toggle-devtools'),
   toggleFullscreen: () => ipcRenderer.send('toggle-fullscreen'),
   showInFolder: p => ipcRenderer.send('show-in-folder', p),
+  openInKaneDlss: (p, kind) => ipcRenderer.invoke('open-in-kanedlss', { path: p, kind }),
   onOpenPath: fn => ipcRenderer.on('open-path', (_e, p) => fn(p)),
   // Kane Explorer « Envoyer vers KaneApp → Img2Img… » : onglet du Studio IA où envoyer l'image ouverte
   onOpenStudio: fn => ipcRenderer.on('open-studio', (_e, t) => fn(t)),

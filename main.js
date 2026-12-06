@@ -265,6 +265,27 @@ ipcMain.on('set-titlebar', (_e, o) => {
 ipcMain.on('toggle-devtools', () => { if (win) win.webContents.toggleDevTools(); });
 ipcMain.on('toggle-fullscreen', () => { if (win) win.setFullScreen(!win.isFullScreen()); });
 ipcMain.on('show-in-folder', (_e, p) => shell.showItemInFolder(p));
+ipcMain.handle('open-in-kanedlss', (_e, payload) => {
+  const filePath = payload && typeof payload.path === 'string' ? payload.path : '';
+  const kind = payload && payload.kind === 'video' ? 'video' : 'image';
+  if (!filePath || !fs.existsSync(filePath)) throw new Error('Fichier introuvable.');
+  const local = process.env.LOCALAPPDATA || '';
+  const candidates = [
+    path.join(local, 'Programs', 'KaneDLSS', 'KaneDLSS.exe'),
+    path.join(local, 'Programs', 'kane-dlss', 'KaneDLSS.exe'),
+  ];
+  let exe = candidates.find(c => c && fs.existsSync(c));
+  let args = [];
+  if (!exe) {
+    const devElectron = 'C:\\KaneOS\\KaneDLSS\\node_modules\\electron\\dist\\electron.exe';
+    if (fs.existsSync(devElectron)) { exe = devElectron; args = ['C:\\KaneOS\\KaneDLSS']; }
+  }
+  if (!exe) throw new Error('Kane DLSS est introuvable sur ce PC.');
+  const flag = kind === 'video' ? '--video' : '--start';
+  const child = spawn(exe, [...args, flag, filePath], { detached: true, stdio: 'ignore' });
+  child.unref();
+  return { ok: true };
+});
 
 /* ------------------------------------------------------------------ IA locale */
 // Détourage : BiRefNet (licence MIT), copies publiées par le projet rembg.

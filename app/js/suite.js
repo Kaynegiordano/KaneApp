@@ -348,6 +348,7 @@
       it.source === 'studio' && it.info ? action('Reprendre les réglages du Studio', () => KS.studioApi.restoreCreation(it.info), '.small') : null,
       action('Retoucher une zone', () => S.toStudio(it, 'inpaint'), '.small', !image),
       action('Faire une vidéo IA', () => S.toComfy(it), '.small', !image),
+      N.openInKaneDlss ? action(image ? 'Animer dans Kane DLSS' : 'Améliorer dans Kane DLSS', () => N.openInKaneDlss(it.path, image ? 'image' : 'video'), '.small') : null,
       action('Afficher le fichier', () => N.showInFolder(it.path), '.small'));
     if (it.parent) { const parent = S.project.items.find(x => x.id === it.parent); if (parent) el.append(action('Voir la version précédente', () => { S.selected = parent.id; render(); }, '.small')); }
     if (it.info) el.append(h('details.suite-parameters', h('summary', { text: 'Paramètres de génération' }), h('pre', { text: it.info })));
