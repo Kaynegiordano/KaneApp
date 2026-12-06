@@ -1,3 +1,7 @@
+# 1.53.3 — Montage : presets verticaux 720p à 4K et QHD 30 i/s
+
+- **Montage** : ajout des presets de rendu et de projet verticaux (`720×1280`, `1080×1920`, `1440×2560`, `2160×3840`) en **30 i/s** et **60 i/s**, ainsi que **QHD 1440p 30 i/s** (`2560×1440`).
+
 # 1.53.2 — Correctif lancement de Kane DLSS
 
 - **Correctif** : importation de `spawn` dans le processus principal (`main.js`) pour lancer **Kane DLSS** sans erreur depuis la grille d'accueil, le panneau de navigation et la bibliothèque de projet.
