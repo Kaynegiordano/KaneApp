@@ -9,7 +9,7 @@
 .suite-home-scroll { background:radial-gradient(ellipse at 12% 0%,rgba(47,111,219,.08),transparent 48%),var(--bg); }
 .suite-hero { padding-bottom:20px; border-bottom:1px solid var(--border); }
 .suite-hero h1 { font-size:28px; letter-spacing:-.02em; }
-.suite-step { border:1px solid var(--border); border-radius:10px; background:var(--panel); padding:18px 18px 20px; }
+.suite-step { border:1px solid var(--border); border-radius:8px; background:var(--panel); padding:18px 20px; }
 .suite-step:hover { background:var(--panel-2); }
 .suite-media-preview { border-radius:2px; }
 .suite-library { border-color:var(--border); }

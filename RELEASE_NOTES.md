@@ -1,3 +1,8 @@
+# 1.53.1 — Kane DLSS intégré à KaneApp et icônes épurées
+
+- **Kane DLSS dans KaneApp** : carte dédiée dans la grille principale (3×2 avec Studio IA, Retouche, Animation, Vidéo IA, Kane DLSS, Montage) et accès direct depuis le panneau de navigation.
+- **Interface épurée** : icônes vectorielles sobres et cohérentes sur les 6 espaces (`sparkles`, `image`, `motion`, `film`, `upscale`, `timeline`), sans liserés multicolores.
+
 # 1.53.0 — Accueil unifié (5 espaces) et passerelle Kane DLSS
 
 - **Accueil KaneApp repensé** : les 5 espaces (`Studio IA`, `Retouche`, `Animation`, `Vidéo IA`, `Montage`) sont réunis dans une grille cohérente avec icônes corrigées et accents dédiés, en-tête et pied de page structurés (`Changer de projet`, `Bibliothèque`, `Vérifier le workflow…`).

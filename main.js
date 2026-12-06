@@ -268,7 +268,7 @@ ipcMain.on('show-in-folder', (_e, p) => shell.showItemInFolder(p));
 ipcMain.handle('open-in-kanedlss', (_e, payload) => {
   const filePath = payload && typeof payload.path === 'string' ? payload.path : '';
   const kind = payload && payload.kind === 'video' ? 'video' : 'image';
-  if (!filePath || !fs.existsSync(filePath)) throw new Error('Fichier introuvable.');
+  if (filePath && !fs.existsSync(filePath)) throw new Error('Fichier introuvable.');
   const local = process.env.LOCALAPPDATA || '';
   const candidates = [
     path.join(local, 'Programs', 'KaneDLSS', 'KaneDLSS.exe'),
@@ -281,8 +281,11 @@ ipcMain.handle('open-in-kanedlss', (_e, payload) => {
     if (fs.existsSync(devElectron)) { exe = devElectron; args = ['C:\\KaneOS\\KaneDLSS']; }
   }
   if (!exe) throw new Error('Kane DLSS est introuvable sur ce PC.');
-  const flag = kind === 'video' ? '--video' : '--start';
-  const child = spawn(exe, [...args, flag, filePath], { detached: true, stdio: 'ignore' });
+  if (filePath) {
+    const flag = kind === 'video' ? '--video' : '--start';
+    args = [...args, flag, filePath];
+  }
+  const child = spawn(exe, args, { detached: true, stdio: 'ignore' });
   child.unref();
   return { ok: true };
 });

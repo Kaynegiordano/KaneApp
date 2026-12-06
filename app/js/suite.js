@@ -381,11 +381,12 @@
         action('Renommer', () => S.rename(), '.small'),
         action('Dossier du projet', () => N.openFolder(p.folder), '.small'))),
       h('div.suite-pipeline',
-        pipeline('01', 'Studio IA', 'Générez des images avec vos modèles et LoRA.', 'sparkles', '#ef5350', () => C.openStudioTab('txt2img')),
-        pipeline('02', 'Retouche', 'Composez, découpez et retouchez vos images.', 'image', '#ffb300', () => C.toggleStudio(false)),
-        pipeline('03', 'Animation', p.animation ? 'Reprenez les mouvements du projet.' : 'Donnez vie à une illustration (Wallpaper).', 'wand', '#a78bfa', () => S.resumeAnimation()),
-        pipeline('04', 'Vidéo IA', 'Créez des séquences vidéo avec ComfyUI.', 'camera', '#29b6f6', () => KS.ws.go('comfyui')),
-        pipeline('05', 'Montage', 'Assemblez vos plans, effets et bande son.', 'play', '#34d399', () => S.openVideo())),
+        pipeline('01', 'Studio IA', 'Générez des images avec vos modèles et LoRA.', 'sparkles', () => C.openStudioTab('txt2img')),
+        pipeline('02', 'Retouche', 'Composez, découpez et retouchez vos images.', 'image', () => C.toggleStudio(false)),
+        pipeline('03', 'Animation', p.animation ? 'Reprenez les mouvements du projet.' : 'Donnez vie à une illustration (Wallpaper).', 'motion', () => S.resumeAnimation()),
+        pipeline('04', 'Vidéo IA', 'Créez des séquences vidéo avec ComfyUI.', 'film', () => KS.ws.go('comfyui')),
+        pipeline('05', 'Kane DLSS', 'Générez en FL2VA, upscalez en 2K/4K et fluidifiez en 60 i/s.', 'upscale', () => N.openInKaneDlss ? N.openInKaneDlss('', 'video') : Promise.reject(new Error('Kane DLSS indisponible.'))),
+        pipeline('06', 'Montage', 'Assemblez vos plans, effets et bande son.', 'timeline', () => S.openVideo())),
       list,
       h('footer.suite-home-footer',
         h('span', { text: 'Les médias importés et les générations du Studio sont archivés automatiquement dans ce projet.' }),
@@ -396,12 +397,11 @@
     if (!drawer.hidden) renderLibrary(drawer);
     KS.ws?.sync(); renderTasks();
   }
-  function pipeline(num, title, description, icon, color, fn) {
+  function pipeline(num, title, description, icon, fn) {
     const b = h('button.suite-step',
       h('span.suite-step-top', h('span.suite-step-num', { text: num }), h('span.suite-step-ico', { html: KS.icon(icon) })),
       h('b', { text: title }),
       h('small', { text: description }));
-    if (color) b.style.setProperty('--step-color', color);
     b.addEventListener('click', () => S.run(title, fn).catch(() => {}));
     return b;
   }
@@ -418,6 +418,11 @@
     taskButton = ui.btn('Activité', () => S.showTasks(), '.small.sb-activity');
     const sw = document.querySelector('.ws-switch');
     const projectTab = h('button.ws-btn', { 'data-v': 'project', text: 'Projet' }); projectTab.addEventListener('click', () => S.home()); sw.prepend(projectTab);
+    if (N.openInKaneDlss) {
+      const dlssTab = h('button.ws-btn', { 'data-v': 'kanedlss', text: 'Kane DLSS' });
+      dlssTab.addEventListener('click', () => S.run('Kane DLSS', () => N.openInKaneDlss('', 'video')).catch(() => {}));
+      sw.append(dlssTab);
+    }
     document.querySelector('.ws-to-studio')?.remove();
     const captureButton = ui.btn('Capturer ▾', e => {
       const r = e.currentTarget.getBoundingClientRect(); ui.menu([
