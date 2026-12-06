@@ -371,24 +371,39 @@
     if (!home || !S.project) return;
     projectButton.textContent = S.project.name; projectButton.title = 'Changer de projet';
     const p = S.project;
+    list = h('section.suite-library');
+    const showLib = KS.prefs.showLibrary === true;
+    list.hidden = !showLib;
     home.replaceChildren(h('div.suite-home-scroll', h('section.suite-hero',
-      h('div', h('span.suite-eyebrow', { text: 'KANE APP · VOTRE PROJET CRÉATIF' }), h('h1', { text: p.name }), h('p', { text: 'Une illustration. Du mouvement. Un film. Gardez le fil de votre création.' })),
-      h('div.suite-project-actions', action('Renommer', () => S.rename(), '.small'), action('Dossier du projet', () => N.openFolder(p.folder), '.small'))),
+      h('div', h('span.suite-eyebrow', { text: 'KANEAPP · PROJET CRÉATIF' }), h('h1', { text: p.name }), h('p', { text: 'Une illustration, du mouvement, un film — toute votre création dans un seul espace.' })),
+      h('div.suite-project-actions',
+        action('Changer de projet', () => S.chooseProject(), '.small', false, 'folder-open'),
+        action('Renommer', () => S.rename(), '.small'),
+        action('Dossier du projet', () => N.openFolder(p.folder), '.small'))),
       h('div.suite-pipeline',
-        pipeline('01', 'Créer', 'Imaginez dans le Studio IA.', 'sparkles', () => C.openStudioTab('txt2img')),
-        pipeline('02', 'Retoucher', 'Composez et retouchez vos images.', 'image', () => C.toggleStudio(false)),
-        pipeline('03', 'Animer', p.animation ? 'Reprenez les mouvements du projet.' : 'Donnez du mouvement à une illustration.', 'play', () => S.resumeAnimation()),
-        pipeline('04', 'Monter', 'Assemblez les séquences et le son.', 'layers', () => S.openVideo())),
-      list = h('section.suite-library'),
-      h('footer.suite-home-footer', h('span', { text: 'Les médias importés et leurs versions sont copiés dans ce projet. Les générations du Studio y sont archivées.' }), action('Vidéo IA · ComfyUI', () => KS.ws.go('comfyui'), '.small'),
-        action('Vérifier le workflow…', S.checkWorkflow, '.small'))));
-    if (KS.prefs.showLibrary === true) renderLibrary(list); // masquée par défaut : rien à préparer
+        pipeline('01', 'Studio IA', 'Générez des images avec vos modèles et LoRA.', 'sparkles', '#ef5350', () => C.openStudioTab('txt2img')),
+        pipeline('02', 'Retouche', 'Composez, découpez et retouchez vos images.', 'image', '#ffb300', () => C.toggleStudio(false)),
+        pipeline('03', 'Animation', p.animation ? 'Reprenez les mouvements du projet.' : 'Donnez vie à une illustration (Wallpaper).', 'wand', '#a78bfa', () => S.resumeAnimation()),
+        pipeline('04', 'Vidéo IA', 'Créez des séquences vidéo avec ComfyUI.', 'camera', '#29b6f6', () => KS.ws.go('comfyui')),
+        pipeline('05', 'Montage', 'Assemblez vos plans, effets et bande son.', 'play', '#34d399', () => S.openVideo())),
+      list,
+      h('footer.suite-home-footer',
+        h('span', { text: 'Les médias importés et les générations du Studio sont archivés automatiquement dans ce projet.' }),
+        h('div.suite-footer-actions',
+          action('Bibliothèque', () => S.library(), '.small', false, 'folder'),
+          action('Vérifier le workflow…', S.checkWorkflow, '.small')))));
+    if (showLib) renderLibrary(list); // masquée par défaut : rien à préparer
     if (!drawer.hidden) renderLibrary(drawer);
     KS.ws?.sync(); renderTasks();
   }
-  function pipeline(num, title, description, icon, fn) {
-    const b = h('button.suite-step', h('span.suite-step-top', h('span', { text: num }), h('span', { html: KS.icon(icon) })), h('b', { text: title }), h('small', { text: description }));
-    b.addEventListener('click', () => S.run(title, fn).catch(() => {})); return b;
+  function pipeline(num, title, description, icon, color, fn) {
+    const b = h('button.suite-step',
+      h('span.suite-step-top', h('span.suite-step-num', { text: num }), h('span.suite-step-ico', { html: KS.icon(icon) })),
+      h('b', { text: title }),
+      h('small', { text: description }));
+    if (color) b.style.setProperty('--step-color', color);
+    b.addEventListener('click', () => S.run(title, fn).catch(() => {}));
+    return b;
   }
   S.rerender = () => { if (home && document.body.classList.contains('suite-home')) render(); };
   S.refresh = async () => { adopt(await call('get')); };
