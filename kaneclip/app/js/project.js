@@ -16,6 +16,7 @@
     { id: 'uhd-60', name: 'UHD 4K-60p (3840×2160, 60 i/s)', width: 3840, height: 2160, fps: 60 },
     { id: 'uhd-25', name: 'UHD 4K-25p (3840×2160, 25 i/s)', width: 3840, height: 2160, fps: 25 },
     { id: 'qhd-60', name: 'QHD 1440-60p (2560×1440, 60 i/s)', width: 2560, height: 1440, fps: 60 },
+    { id: 'qhd-30', name: 'QHD 1440-30p (2560×1440, 30 i/s)', width: 2560, height: 1440, fps: 30 },
     { id: 'hd720-30', name: 'HD 720-30p (1280×720, 30 i/s)', width: 1280, height: 720, fps: 30 },
     { id: 'vert-2160-60', name: 'Vertical 4K 2160×3840, 60 i/s', width: 2160, height: 3840, fps: 60 },
     { id: 'vert-2160-30', name: 'Vertical 4K 2160×3840, 30 i/s', width: 2160, height: 3840, fps: 30 },
