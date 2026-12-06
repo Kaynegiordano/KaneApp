@@ -1,3 +1,7 @@
+# 1.53.2 — Correctif lancement de Kane DLSS
+
+- **Correctif** : importation de `spawn` dans le processus principal (`main.js`) pour lancer **Kane DLSS** sans erreur depuis la grille d'accueil, le panneau de navigation et la bibliothèque de projet.
+
 # 1.53.1 — Kane DLSS intégré à KaneApp et icônes épurées
 
 - **Kane DLSS dans KaneApp** : carte dédiée dans la grille principale (3×2 avec Studio IA, Retouche, Animation, Vidéo IA, Kane DLSS, Montage) et accès direct depuis le panneau de navigation.

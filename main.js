@@ -3,7 +3,7 @@
 const { app, BrowserWindow, ipcMain, dialog, Menu, shell, nativeImage } = require('electron');
 const path = require('path');
 const fs = require('fs');
-const { execFile } = require('child_process');
+const { execFile, spawn } = require('child_process');
 const gpuMemory = require('./gpu-memory.cjs')();
 const { studioShouldYield } = require('./gpu-memory.cjs');
 ipcMain.handle('gpu-memory', () => gpuMemory());
