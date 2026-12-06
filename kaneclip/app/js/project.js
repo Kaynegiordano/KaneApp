@@ -17,8 +17,14 @@
     { id: 'uhd-25', name: 'UHD 4K-25p (3840×2160, 25 i/s)', width: 3840, height: 2160, fps: 25 },
     { id: 'qhd-60', name: 'QHD 1440-60p (2560×1440, 60 i/s)', width: 2560, height: 1440, fps: 60 },
     { id: 'hd720-30', name: 'HD 720-30p (1280×720, 30 i/s)', width: 1280, height: 720, fps: 30 },
+    { id: 'vert-2160-60', name: 'Vertical 4K 2160×3840, 60 i/s', width: 2160, height: 3840, fps: 60 },
+    { id: 'vert-2160-30', name: 'Vertical 4K 2160×3840, 30 i/s', width: 2160, height: 3840, fps: 30 },
+    { id: 'vert-1440-60', name: 'Vertical QHD 1440×2560, 60 i/s', width: 1440, height: 2560, fps: 60 },
+    { id: 'vert-1440-30', name: 'Vertical QHD 1440×2560, 30 i/s', width: 1440, height: 2560, fps: 30 },
+    { id: 'vert-60', name: 'Vertical 1080×1920 (Shorts, TikTok), 60 i/s', width: 1080, height: 1920, fps: 60 },
     { id: 'vert-30', name: 'Vertical 1080×1920 (Shorts, TikTok), 30 i/s', width: 1080, height: 1920, fps: 30 },
-    { id: 'vert-60', name: 'Vertical 1080×1920, 60 i/s', width: 1080, height: 1920, fps: 60 },
+    { id: 'vert-720-60', name: 'Vertical 720×1280, 60 i/s', width: 720, height: 1280, fps: 60 },
+    { id: 'vert-720-30', name: 'Vertical 720×1280, 30 i/s', width: 720, height: 1280, fps: 30 },
     { id: 'square-30', name: 'Carré 1080×1080, 30 i/s', width: 1080, height: 1080, fps: 30 },
   ];
   P.FPS_LIST = [23.976, 24, 25, 29.97, 30, 48, 50, 59.94, 60, 100, 119.88, 120];
