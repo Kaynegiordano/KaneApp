@@ -1,3 +1,8 @@
+# 1.53.0 — Accueil unifié (5 espaces) et passerelle Kane DLSS
+
+- **Accueil KaneApp repensé** : les 5 espaces (`Studio IA`, `Retouche`, `Animation`, `Vidéo IA`, `Montage`) sont réunis dans une grille cohérente avec icônes corrigées et accents dédiés, en-tête et pied de page structurés (`Changer de projet`, `Bibliothèque`, `Vérifier le workflow…`).
+- **Passerelle KaneApp ↔ Kane DLSS** : depuis la bibliothèque du projet, envoyez directement une image (*Animer dans Kane DLSS*) ou une vidéo (*Améliorer dans Kane DLSS*). Les vidéos envoyées vers KaneApp depuis Kane DLSS s'ajoutent directement dans **Montage**.
+
 # 1.52.2 — Montage : suppression de l'image noire en fin de plan au rendu
 
 - **Montage** : la dernière image d'un plan vidéo ne laisse plus apparaître une image noire (`eof_action=repeat` jusqu'à la coupe exacte de sa fenêtre) lorsque la source se termine juste avant l'image suivante (par exemple un plan à 24 i/s placé sur un projet à 30 i/s ou rendu à 60 i/s avec traitement IA, ou un décalage de durée audio/conteneur), et la découpe finale est alignée sur la grille exacte du rendu (`trim=end_frame`).
