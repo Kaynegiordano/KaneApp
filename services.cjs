@@ -58,6 +58,23 @@ module.exports = function services({ getWin, root, engine, managed = () => ({ ac
     try { return !!require('./local-process.cjs').identify({ port: SV[id].port, script: path.join(d, id === 'comfyui' ? 'main.py' : 'outils/peintre.py'), python: path.join(d, 'venv/Scripts/python.exe') }); } catch { return false; }
   };
 
+  const COMFY_FETCH_TTL_MS = 6 * 3600 * 1000;
+  function comfyFetchStamp(d) {
+    const dotGit = path.join(d, '.git');
+    try { return fs.statSync(dotGit).isDirectory() ? path.join(dotGit, 'kaneapp-comfy-fetch.stamp') : null; }
+    catch { return null; }
+  }
+  function isComfyFetchFresh(d) {
+    const s = comfyFetchStamp(d);
+    if (!s) return false;
+    try { return (Date.now() - fs.statSync(s).mtimeMs) < COMFY_FETCH_TTL_MS; }
+    catch { return false; }
+  }
+  function touchComfyFetchStamp(d) {
+    const s = comfyFetchStamp(d);
+    if (s) try { fs.writeFileSync(s, String(Date.now()), 'utf8'); } catch { /* facultatif */ }
+  }
+
   // ComfyUI : fetch + fast-forward de master si l'arbre est propre et sans commit local, puis ses paquets Python ;
   // retour à l'état d'avant si pip échoue. Un échec (hors-ligne, modifications locales…) ne bloque jamais le démarrage.
   const run = (cmd, args, cwd, timeout) => new Promise((res, rej) => require('child_process').execFile(cmd, args, { cwd, windowsHide: true, timeout, encoding: 'utf8', maxBuffer: 1 << 24 }, (e, so, se) => e ? rej(Object.assign(e, { out: String(se || so || '') })) : res(String(so).trim())));
@@ -65,12 +82,12 @@ module.exports = function services({ getWin, root, engine, managed = () => ({ ac
     const git = (...a) => run('git', a, d, 120000);
     try {
       log(id, '[Kane OS] Recherche d’une mise à jour de ComfyUI…');
-      await run('git', ['fetch', '--quiet', 'origin', 'master'], d, 20000);     // réseau lent ou absent : démarrer sans attendre
+      await run('git', ['fetch', '--quiet', 'origin', 'master'], d, 6000);      // réseau lent ou absent : démarrer sans attendre
       const behind = +(await git('rev-list', '--count', 'HEAD..origin/master'));
       const ahead = +(await git('rev-list', '--count', 'origin/master..HEAD'));
-      if (!behind) { log(id, '[Kane OS] ComfyUI est à jour.'); return; }
-      if (ahead) { log(id, '[Kane OS] Pas de mise à jour : ComfyUI a des commits locaux.'); return; }
-      if (await git('status', '--porcelain', '--untracked-files=no')) { log(id, '[Kane OS] Pas de mise à jour : fichiers de ComfyUI modifiés.'); return; }
+      if (!behind) { touchComfyFetchStamp(d); log(id, '[Kane OS] ComfyUI est à jour.'); return true; }
+      if (ahead) { touchComfyFetchStamp(d); log(id, '[Kane OS] Pas de mise à jour : ComfyUI a des commits locaux.'); return true; }
+      if (await git('status', '--porcelain', '--untracked-files=no')) { touchComfyFetchStamp(d); log(id, '[Kane OS] Pas de mise à jour : fichiers de ComfyUI modifiés.'); return true; }
       log(id, `[Kane OS] ${behind} nouveauté(s) : mise à jour…`); emit(id);
       const avant = await git('rev-parse', 'HEAD');
       await git('merge', '--ff-only', 'origin/master');
@@ -80,10 +97,12 @@ module.exports = function services({ getWin, root, engine, managed = () => ({ ac
         // paquets inchangés par la mise à jour : pip n'a rien à faire (il prenait de 10 s à plusieurs minutes)
         if (await git('diff', '--quiet', avant, 'HEAD', '--', f).then(() => true, () => false)) continue;
         try { await run(py, ['-m', 'pip', 'install', '--quiet', '-r', path.join(d, f)], d, 1800000); }
-        catch (e) { await git('reset', '--hard', avant).catch(() => {}); log(id, `[Kane OS] pip a échoué sur ${f} : retour à la version précédente. ` + String(e.out || e.message).slice(-300)); return; }
+        catch (e) { await git('reset', '--hard', avant).catch(() => {}); log(id, `[Kane OS] pip a échoué sur ${f} : retour à la version précédente. ` + String(e.out || e.message).slice(-300)); return false; }
       }
+      touchComfyFetchStamp(d);
       log(id, '[Kane OS] ComfyUI mis à jour. Démarrage.');
-    } catch (e) { log(id, '[Kane OS] Mise à jour de ComfyUI ignorée : ' + String((e && (e.out || e.message)) || e).slice(0, 300)); }
+      return true;
+    } catch (e) { log(id, '[Kane OS] Mise à jour de ComfyUI ignorée : ' + String((e && (e.out || e.message)) || e).slice(0, 300)); return false; }
   }
 
   // Extensions (custom_nodes) : même principe, dépôt par dépôt. Les fetch partent ensemble (20 s au plus), les mises à
@@ -96,7 +115,7 @@ module.exports = function services({ getWin, root, engine, managed = () => ({ ac
     try { dirs = fs.readdirSync(root, { withFileTypes: true }).filter(e => e.isDirectory() && fs.existsSync(path.join(root, e.name, '.git'))).map(e => e.name); } catch { return; }
     if (!dirs.length) return;
     log(id, `[Kane OS] Recherche de mises à jour pour ${dirs.length} extension(s)…`);
-    const fetched = await Promise.all(dirs.map(n => run('git', ['fetch', '--quiet'], path.join(root, n), 20000).then(() => true, () => false)));
+    const fetched = await Promise.all(dirs.map(n => run('git', ['fetch', '--quiet'], path.join(root, n), 6000).then(() => true, () => false)));
     const py = path.join(d, 'venv', 'Scripts', 'python.exe'), done = [];
     for (const [i, n] of dirs.entries()) {
       if (!fetched[i]) continue;
@@ -131,7 +150,7 @@ module.exports = function services({ getWin, root, engine, managed = () => ({ ac
       if (!D.check(d)) { S.state = 'error'; S.error = D.name + ' introuvable ou incomplet : ' + d; emit(id); return status(id); }
       if (id === 'wallpaper') startRelay();
       S.log = []; S.error = ''; S.state = 'starting'; S.ours = true; emit(id);
-      if (id === 'comfyui') { await updateComfy(d, id); if (S.state === 'starting') { emit(id); await updateNodes(d, id); } }   // à chaque lancement, puis démarrage sur le code à jour
+      if (id === 'comfyui' && !isComfyFetchFresh(d)) { const ok = await updateComfy(d, id); if (ok && S.state === 'starting') { emit(id); await updateNodes(d, id); } }   // vérification espacée (6 h) pour un démarrage immédiat le reste du temps
       if (S.state !== 'starting') return status(id);         // arrêté pendant la mise à jour
       const [py, args] = D.cmd(d);
       const env = { ...environment(id), PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1', ...(D.env ? await D.env() : {}) };

@@ -66,6 +66,10 @@ const check = async (name, fn) => { await fn(); ok++; console.log('OK  ' + name)
       g(eng, 'checkout', '-q', '--detach');
       assert.strictEqual((await run()).reason, 'detached'); g(eng, 'checkout', '-q', 'perso-anima');
     });
+    await check('vérification récente : pas de nouveau git fetch', async () => {
+      const r1 = await updateStudio(eng, l => logs.push(l), { fork, minIntervalMs: 60000 });
+      assert.strictEqual(r1.reason, 'recent');
+    });
     await check('hors ligne : démarrage sur la version présente', async () => {
       g(eng, 'remote', 'set-url', 'fork', path.join(tmp, 'absent', 'fork.git'));
       const r = await run(); assert.strictEqual(r.reason, 'error'); assert(/ignorée/.test(logs.join('\n')));

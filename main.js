@@ -899,7 +899,7 @@ async function engineStartImpl(profileId) {
   // correctifs du moteur (fork perso-anima) : avance rapide avant chaque démarrage, comme ComfyUI ; jamais bloquant
   const token = engine.startedAt;
   engineEmit();
-  await require('./studio-update.cjs').updateStudio(d.runtime, line => { engineLog(line); engineEmit(); });
+  await require('./studio-update.cjs').updateStudio(d.runtime, line => { engineLog(line); engineEmit(); }, { fetchTimeout: 6000, minIntervalMs: 6 * 3600 * 1000 });
   if (engine.state !== 'starting' || engine.startedAt !== token) return engineStatus();   // arrêté (ou relancé) pendant la mise à jour
   ensureEnginePatches(d.runtime);
   engineLog('> ' + args);
@@ -929,8 +929,8 @@ async function engineStartImpl(profileId) {
     while (engine.pid === child.pid && engine.state === 'starting') {
       if (await ping(engine.url, 1500)) { engine.state = 'ready'; engineLog('Moteur prêt en ' + Math.round((Date.now() - t0) / 1000) + ' s'); engineEmit(); return; }
       if (Date.now() - t0 > 6 * 60 * 1000) { engineKill(); engine.state = 'error'; engine.error = 'Le moteur ne répond pas après 6 minutes'; engineEmit(); return; }
-      await new Promise(r => setTimeout(r, 500));
-      if ((Date.now() - t0) % 5000 < 500) engineEmit();
+      await new Promise(r => setTimeout(r, 250));
+      if ((Date.now() - t0) % 5000 < 250) engineEmit();
     }
   })();
   return engineStatus();
