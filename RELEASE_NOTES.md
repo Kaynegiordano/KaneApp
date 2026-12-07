@@ -1,3 +1,8 @@
+# 1.53.4 — Démarrage accéléré de Studio IA et Vidéo IA (ComfyUI)
+
+- **Studio IA & Vidéo IA** : les vérifications `git fetch` sur Studio IA, ComfyUI et ses extensions (`custom_nodes`) sont espacées de **6 h** (avec un délai réseau plafonné à 6 s), ce qui lance Python immédiatement le reste du temps.
+- **Détection plus réactive** : sondage de disponibilité du moteur Studio IA raccourci à 250 ms.
+
 # 1.53.3 — Montage : presets verticaux 720p à 4K et QHD 30 i/s
 
 - **Montage** : ajout des presets de rendu et de projet verticaux (`720×1280`, `1080×1920`, `1440×2560`, `2160×3840`) en **30 i/s** et **60 i/s**, ainsi que **QHD 1440p 30 i/s** (`2560×1440`).

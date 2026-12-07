@@ -1,7 +1,7 @@
 {
   "name": "kaneapp",
   "productName": "KaneApp",
-  "version": "1.53.3",
+  "version": "1.53.4",
   "description": "KaneApp — éditeur d'images, Studio IA, Animation Wallpaper Engine, Vidéo IA et Montage",
   "main": "main.js",
   "private": true,
