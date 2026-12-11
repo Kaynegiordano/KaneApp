@@ -264,7 +264,7 @@
 
   /* ---------------------------------------------------------------- démarrage */
   function init() {
-    if (KS.prefs.theme === undefined) KS.prefs.theme = 'light';
+    if (KS.prefs.theme === undefined) KS.prefs.theme = 'dark';
     KS.applyPrefs();
     V.init();
     if (KS.prefs.rulers) V.setRulers(true);

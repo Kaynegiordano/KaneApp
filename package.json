@@ -1,8 +1,8 @@
 {
   "name": "kaneapp",
   "productName": "KaneApp",
-  "version": "1.55.0",
-  "description": "KaneApp — éditeur d'images, Studio IA, Lora Studio, Animation Live2D, Vidéo IA et Montage",
+  "version": "1.56.0",
+  "description": "KaneApp — éditeur d'images, Studio IA, Lora Studio, Animation Live2D, Vidéo IA, Kane DLSS et Montage",
   "main": "main.js",
   "private": true,
   "scripts": {
@@ -63,6 +63,8 @@
       "!kaneclip/tests/**",
       "lorastudio-host.cjs",
       "lorastudio/**/*",
+      "kanedlss-host.cjs",
+      "kanedlss/**/*",
       "app/**/*",
       "!app/**/*.map",
       "!node_modules/onnxruntime-node/bin/napi-v6/{darwin,linux}/**",
@@ -82,7 +84,10 @@
       "runtime-migrate.py",
       "kaneclip/ai-render-video.py",
       "lorastudio/lora_bridge.py",
-      "lorastudio/merge_bridge.py"
+      "lorastudio/merge_bridge.py",
+      "kanedlss/rife-worker.py",
+      "kanedlss/detect-roi.py",
+      "kanedlss/segment-zones.py"
     ],
     "win": {
       "target": [

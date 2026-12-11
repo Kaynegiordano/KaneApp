@@ -12,7 +12,7 @@
   let resolveReady; S.ready = new Promise(r => resolveReady = r);
   const captures = new WeakMap(), animations = new Map();
   const mediaURL = p => 'kcm://f/' + encodeURIComponent(p);
-  const titleOf = source => ({ edition: 'Retouche', studio: 'Studio IA', wallpaper: 'Animation Wallpaper Engine', comfyui: 'Vidéo IA', video: 'Montage', import: 'Import' })[source] || source;
+  const titleOf = source => ({ edition: 'Retouche', studio: 'Studio IA', lora: 'Lora Studio', wallpaper: 'Animation Live2D', comfyui: 'Vidéo IA', kanedlss: 'Kane DLSS', video: 'Montage', import: 'Import' })[source] || source;
   const action = (label, fn, cls = '', disabled = false, icon) => {
     const b = ui.btn(label, () => S.run(label, fn).catch(() => {}), cls, icon); b.disabled = disabled; return b;
   };
@@ -266,6 +266,12 @@
     drawer.hidden = true;
     KS.toast('Image ajoutée au dataset actif de Lora Studio.', 'ok');
   };
+  S.toKaneDlss = async it => {
+    await KS.ws.ensure('kanedlss');
+    await KS.ws.request('kanedlss', 'load-media', { path: it.path, kind: it.kind === 'video' ? 'video' : 'image' });
+    drawer.hidden = true;
+    KS.toast('Média chargé dans Kane DLSS.', 'ok');
+  };
   S.loadWorkflow = async () => {
     const files = await N.openDialog({ filters: [{ name: 'Workflow ComfyUI', extensions: ['json'] }], multi: false }); if (!files.length) return;
     const workflow = JSON.parse(new TextDecoder().decode(files[0].data));
@@ -355,7 +361,7 @@
       action('Retoucher une zone', () => S.toStudio(it, 'inpaint'), '.small', !image),
       action('Faire une vidéo IA', () => S.toComfy(it), '.small', !image),
       action('Ajouter à Lora Studio', () => S.toLora(it), '.small', !image),
-      N.openInKaneDlss ? action(image ? 'Animer dans Kane DLSS' : 'Améliorer dans Kane DLSS', () => N.openInKaneDlss(it.path, image ? 'image' : 'video'), '.small') : null,
+      action(image ? 'Animer dans Kane DLSS' : 'Améliorer dans Kane DLSS', () => S.toKaneDlss(it), '.small'),
       action('Afficher le fichier', () => N.showInFolder(it.path), '.small'));
     if (it.parent) { const parent = S.project.items.find(x => x.id === it.parent); if (parent) el.append(action('Voir la version précédente', () => { S.selected = parent.id; render(); }, '.small')); }
     if (it.info) el.append(h('details.suite-parameters', h('summary', { text: 'Paramètres de génération' }), h('pre', { text: it.info })));
@@ -393,6 +399,7 @@
       if (id === 'wallpaper') return p.animation ? 'Liée au projet' : (KS.ws?.st?.wallpaper?.state === 'ready' ? 'Moteur prêt' : '');
       if (id === 'comfyui') return KS.ws?.st?.comfyui?.state === 'ready' ? 'Moteur prêt' : '';
       if (id === 'lora') return KS.ws?.el?.lora?.frame ? 'Ouvert' : '';
+      if (id === 'kanedlss') return KS.ws?.el?.kanedlss?.frame ? 'Ouvert' : '';
       if (id === 'video') return KS.ws?.el?.video?.frame ? 'Ouvert' : '';
       return '';
     };
@@ -414,8 +421,8 @@
         pipeline('03', 'Lora Studio', 'Entraînez vos LoRA ANIMA et fusionnez checkpoints ou LoRA.', 'layers', () => KS.ws.go('lora'), { space: 'lora', badge: stepBadge('lora') }),
         pipeline('04', 'Animation Live2D', p.animation ? 'Reprenez votre animation Live2D et ses exports Wallpaper Engine.' : 'Donnez vie à une illustration en temps réel 60 i/s (Live2D & Puppet).', 'motion', () => S.resumeAnimation(), { space: 'wallpaper', badge: stepBadge('wallpaper') }),
         pipeline('05', 'Vidéo IA', 'Créez des séquences vidéo génératives avec ComfyUI et vos workflows.', 'film', () => KS.ws.go('comfyui'), { space: 'comfyui', badge: stepBadge('comfyui') }),
-        pipeline('06', 'Montage', 'Assemblez vos plans, effets, sous-titres et bande son avec rendu IA.', 'timeline', () => S.openVideo(), { space: 'video', wide: true, badge: stepBadge('video') }),
-        pipeline('07', 'Kane DLSS', 'Générez en FL2VA, upscalez en 2K/4K et fluidifiez en 60 i/s.', 'upscale', () => N.openInKaneDlss ? N.openInKaneDlss('', 'video') : Promise.reject(new Error('Kane DLSS indisponible.')), { space: 'kanedlss', wide: true, badge: 'Compagnon' })),
+        pipeline('06', 'Kane DLSS', 'Générez en FL2VA (MiniMax H3), upscalez en 2K/4K Multi-Zones et fluidifiez en 60 i/s.', 'upscale', () => KS.ws.go('kanedlss'), { space: 'kanedlss', wide: true, badge: stepBadge('kanedlss') }),
+        pipeline('07', 'Montage', 'Assemblez vos plans, effets, sous-titres et bande son avec rendu IA.', 'timeline', () => S.openVideo(), { space: 'video', wide: true, badge: stepBadge('video') })),
       list,
       h('footer.suite-home-footer',
         h('span', { text: 'Les médias importés et les générations du Studio sont archivés automatiquement dans ce projet.' }),
@@ -454,11 +461,6 @@
     taskButton = ui.btn('Activité', () => S.showTasks(), '.small.sb-activity');
     const sw = document.querySelector('.ws-switch');
     const projectTab = h('button.ws-btn', { 'data-v': 'project', text: 'Projet' }); projectTab.addEventListener('click', () => S.home()); sw.prepend(projectTab);
-    if (N.openInKaneDlss) {
-      const dlssTab = h('button.ws-btn', { 'data-v': 'kanedlss', text: 'Kane DLSS' });
-      dlssTab.addEventListener('click', () => S.run('Kane DLSS', () => N.openInKaneDlss('', 'video')).catch(() => {}));
-      sw.append(dlssTab);
-    }
     document.querySelector('.ws-to-studio')?.remove();
     const captureButton = ui.btn('Capturer ▾', e => {
       const r = e.currentTarget.getBoundingClientRect(); ui.menu([
@@ -466,10 +468,23 @@
         { label: 'Sélection seule', disabled: !KS.state.doc?.selection.bounds, action: () => S.run('Capture de la sélection', () => S.capture('selection')).catch(() => {}) },
       ], r.left, r.bottom + 4);
     }, '.small.sb-capture');
-    // Navigation KaneApp : panneau vertical ouvert par le bouton K de la barre de titre (à la place de l'ancienne barre horizontale).
+    const SPACE_ICONS = { project: 'folder', edit: 'image', studio: 'sparkles', lora: 'layers', wallpaper: 'motion', comfyui: 'film', kanedlss: 'upscale', video: 'timeline' };
+    const decorateNavButtons = () => {
+      sw.querySelectorAll('.ws-btn[data-v]').forEach(btn => {
+        if (btn.querySelector('.ws-ico')) return;
+        const id = btn.dataset.v, label = btn.textContent;
+        const ico = SPACE_ICONS[id];
+        if (!ico) return;
+        btn.replaceChildren(h('span.ws-ico', { 'aria-hidden': 'true', html: KS.icon(ico) }), h('span.ws-lbl', { text: label }));
+      });
+    };
+    decorateNavButtons();
+    setTimeout(decorateNavButtons, 60);
+    // Navigation KaneApp : rail latéral studio épinglé par défaut (repliable via le bouton K ou « Détacher »).
+    if (KS.prefs.navPinned === undefined) KS.prefs.navPinned = true;
     const pinButton = ui.btn('', () => { KS.prefs.navPinned = !KS.prefs.navPinned; KS.prefs.save(); KS.emit('prefs'); }, '.small.kn-pin');
     const brand = KS.$('#titlebar .brand');
-    nav = h('aside#kane-nav', { hidden: true, 'aria-label': 'Navigation KaneApp' },
+    nav = h('aside#kane-nav', { hidden: !KS.prefs.navPinned, 'aria-label': 'Navigation KaneApp' },
       h('div.kn-head', projectButton, pinButton),
       h('div.kn-title', { text: 'Espaces' }), sw,
       h('div.kn-title', { text: 'Projet' }),

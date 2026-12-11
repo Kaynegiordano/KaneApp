@@ -11,6 +11,7 @@ if (!process.isMainFrame) {
   const decodedPath = decodeURIComponent(loc.pathname).replace(/\\/g, '/');
   if (loc.protocol === 'file:' && /\/kaneclip\/app\//i.test(decodedPath)) exposeKaneClip();
   else if (loc.protocol === 'file:' && /\/lorastudio\/app\//i.test(decodedPath)) exposeLoraStudio();
+  else if (loc.protocol === 'file:' && /\/kanedlss\/app\//i.test(decodedPath)) exposeKaneDlss();
   else if (loc.origin === 'http://127.0.0.1:8780') {
     const q = new URLSearchParams(loc.search).get('kv_projet');
     if (q) try { localStorage.setItem('atelier_projet', q); } catch { /* stockage indisponible */ }
@@ -20,6 +21,41 @@ if (!process.isMainFrame) {
     if (document.readyState === 'loading') window.addEventListener('DOMContentLoaded', install, { once: true }); else install();
   }
 } else exposeKanevas();
+
+function exposeKaneDlss() {
+  const inv = ch => (...a) => ipcRenderer.invoke('kd:' + ch, ...a);
+  const on = ch => fn => { const h = (_e, p) => fn(p); ipcRenderer.on('kd:' + ch, h); return () => ipcRenderer.removeListener('kd:' + ch, h); };
+  window.addEventListener('DOMContentLoaded', () => document.documentElement.classList.add('in-kanevas'));
+  ipcRenderer.send('kd:hello');
+  contextBridge.exposeInMainWorld('kaneDlss', {
+    embedded: true,
+    init: inv('init'),
+    gpuStats: inv('gpu-stats'),
+    pickVideo: inv('pick-video'),
+    pickOutputDir: inv('pick-output-dir'),
+    probeVideo: inv('probe-video'),
+    pickImage: inv('pick-image'),
+    probeImage: inv('probe-image'),
+    detectRoi: inv('detect-roi'),
+    previewZones: inv('preview-zones'),
+    startConvert: inv('start-convert'),
+    startGenerate: inv('start-generate'),
+    cancelConvert: inv('cancel-convert'),
+    freeVram: inv('free-vram'),
+    showInFolder: inv('show-in-folder'),
+    openFile: inv('open-file'),
+    openInKaneApp: filePath => {
+      window.parent.postMessage({ kv: 'kd-send-to-montage', path: filePath }, '*');
+      return Promise.resolve({ ok: true });
+    },
+    setTheme: inv('set-theme'),
+    getPathForFile: f => { try { return webUtils.getPathForFile(f); } catch { return ''; } },
+    onBridgeMedia: on('bridge-media'),
+    onStatus: on('convert-status'),
+    onLog: on('engine-log'),
+    onPreview: on('live-preview'),
+  });
+}
 
 function exposeLoraStudio() {
   const inv = ch => (...a) => ipcRenderer.invoke('ls:' + ch, ...a);
@@ -214,6 +250,9 @@ contextBridge.exposeInMainWorld('ksNative', {
   lsUrl: () => ipcRenderer.invoke('ls-url'),
   lsStop: () => ipcRenderer.invoke('ls-stop'),
   lsCloseGuard: () => ipcRenderer.invoke('ls-close-guard'),
+  kdUrl: () => ipcRenderer.invoke('kd-url'),
+  kdStop: () => ipcRenderer.invoke('kd-stop'),
+  kdCloseGuard: () => ipcRenderer.invoke('kd-close-guard'),
   suiteCall: (op, args) => ipcRenderer.invoke('suite-call', op, args),
   suitePick: () => ipcRenderer.invoke('suite-pick'),
   suitePickFolder: () => ipcRenderer.invoke('suite-pick-folder'),

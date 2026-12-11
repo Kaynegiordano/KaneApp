@@ -2,7 +2,7 @@
 'use strict';
 (() => {
   const h = KS.h, ui = KS.ui, P = KS.prefs, C = KS.cmd, V = KS.view, N = KS.native;
-  const SPACES = [['studio', 'Studio IA'], ['lora', 'Lora Studio'], ['wallpaper', 'Animation Live2D'], ['comfyui', 'Vidéo IA'], ['video', 'Montage']];
+  const SPACES = [['studio', 'Studio IA'], ['lora', 'Lora Studio'], ['wallpaper', 'Animation Live2D'], ['comfyui', 'Vidéo IA'], ['kanedlss', 'Kane DLSS'], ['video', 'Montage']];
 
   /* ---------------------------------------------------------------- mise en page */
   // Un réglage « show… » à false ajoute la classe pf-hide-… sur <body> ; le CSS fait le reste.

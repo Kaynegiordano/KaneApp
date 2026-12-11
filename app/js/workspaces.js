@@ -10,6 +10,8 @@
       help: 'Studio temps réel Live2D (flux cheveux/eau, visage 3D, normales, webcam) + double export Scène WE & Puppet Warp.' },
     comfyui: { label: 'Vidéo IA', engine: 'ComfyUI', icon: 'grid', svc: true,
       help: 'Préparez un workflow avec une image du projet, puis personnalisez son graphe dans ComfyUI.' },
+    kanedlss: { label: 'Kane DLSS', engine: 'FL2VA · NVlabs · RIFE', icon: 'upscale', svc: false,
+      help: 'Générez en FL2VA (MiniMax H3), upscalez en 2K/4K Multi-Zones et fluidifiez en 60 i/s avec RIFE.' },
     video: { label: 'Montage', engine: 'KaneClip', icon: 'play', svc: false,
       help: 'Assemblez vos images et animations avec du son, des transitions et des titres.' },
   };
@@ -41,7 +43,7 @@
   function renderBar(id) {
     const E = WX.el[id]; if (!E) return;
     const W = WS[id], s = WX.st[id];
-    if (id === 'video' || id === 'lora') { E.bar.style.display = 'none'; return; }
+    if (id === 'video' || id === 'lora' || id === 'kanedlss') { E.bar.style.display = 'none'; return; }
     const btn = (label, fn, disabled = false) => { const b = ui.btn(label, () => KS.suite?.run(label, fn).catch(() => {}), '.small'); b.disabled = disabled; return b; };
     const subtitle = id === 'video' ? KS.suite?.project?.name || W.engine : E.title || W.engine;
     const controls = [h('div.wx-identity', h('b', { text: W.label }), h('span', { text: subtitle, title: subtitle }))];
@@ -79,7 +81,7 @@
     if (E.frame || E.loading) return;
     E.loading = true;
     try {
-      const url = id === 'video' ? await N.kcUrl() : id === 'lora' ? await N.lsUrl() : s.url;
+      const url = id === 'video' ? await N.kcUrl() : id === 'lora' ? await N.lsUrl() : id === 'kanedlss' ? await N.kdUrl() : s.url;
       const frame = h('iframe.wx-iframe', { src: url, title: W.label, allow: 'clipboard-read; clipboard-write; autoplay; fullscreen' });
       E.frame = frame; E.ready = false;
       frame.addEventListener('load', () => { E.loaded = true; setTimeout(() => WX.theme(id), 250); });
@@ -155,6 +157,8 @@
       await N.kcStop();
     } else if (id === 'lora') {
       await N.lsStop?.();
+    } else if (id === 'kanedlss') {
+      await N.kdStop?.();
     } else {
       const s = await N.svcStop(id, true); WX.st[id] = s;
     }
@@ -176,7 +180,7 @@
     document.querySelectorAll('.ws-btn[data-v]').forEach(b => {
       const id = b.dataset.v;
       b.classList.toggle('on', id === cur); b.setAttribute('aria-current', id === cur ? 'page' : 'false');
-      b.dataset.running = String(id === 'studio' ? KS.engine?.ready() : (id === 'video' || id === 'lora') ? !!WX.el[id]?.frame : !!WX.st[id] && up(WX.st[id]));
+      b.dataset.running = String(id === 'studio' ? KS.engine?.ready() : (id === 'video' || id === 'lora' || id === 'kanedlss') ? !!WX.el[id]?.frame : !!WX.st[id] && up(WX.st[id]));
     });
     for (const id in WX.el) renderBar(id);
   }
@@ -210,8 +214,15 @@
       const [id, E] = Object.entries(WX.el).find(([, x]) => e.source === x.frame?.contentWindow) || [];
       if (!id || !e.data) return;
       const expected = id === 'comfyui' ? 'http://127.0.0.1:8188' : id === 'wallpaper' ? 'http://127.0.0.1:8780' : 'null';
-      if (e.origin !== expected && !((id === 'video' || id === 'lora') && e.origin === 'file://')) return;
+      if (e.origin !== expected && !((id === 'video' || id === 'lora' || id === 'kanedlss') && e.origin === 'file://')) return;
       const m = e.data;
+      if (m.kv === 'kd-send-to-montage' && id === 'kanedlss' && m.path) {
+        KS.suite.run('Ouverture dans Montage', async () => {
+          await KS.suite.openVideo();
+          await WX.request('video', 'add', { path: String(m.path) });
+        }).catch(err => KS.toast(err.message, 'err'));
+        return;
+      }
       if (m.kv === 'ls-send-to-kaneapp' && id === 'lora') {
         if (m.prompt) KS.studioApi?.addToPrompt?.(String(m.prompt)).catch(err => KS.toast(err.message, 'err'));
         else if (m.file) { go(null); KS.io.openPath(String(m.file)).catch(err => KS.toast(err.message, 'err')); }
@@ -280,6 +291,13 @@
       const guard = await N.lsCloseGuard?.().catch(() => '');
       if (guard) {
         const quit = await KS.confirm(guard, { title: 'Lora Studio', ok: 'Quitter quand même', danger: true });
+        if (!quit) return false;
+      }
+    }
+    if (WX.el.kanedlss?.frame) {
+      const guard = await N.kdCloseGuard?.().catch(() => '');
+      if (guard) {
+        const quit = await KS.confirm(guard, { title: 'Kane DLSS', ok: 'Quitter quand même', danger: true });
         if (!quit) return false;
       }
     }

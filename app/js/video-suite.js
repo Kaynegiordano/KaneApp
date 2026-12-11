@@ -3,7 +3,7 @@
 (() => {
   if (window.parent === window || !KC.native) return;
   const style = document.createElement('style');
-  style.textContent = '.in-kanevas #titlebar{display:none}.in-kanevas .btn,.in-kanevas button,.in-kanevas .pane,.in-kanevas .modal,.in-kanevas .menu{box-shadow:none;border-radius:3px;background-image:none}.in-kanevas .primary{background:var(--accent)}';
+  style.textContent = '.in-kanevas #titlebar{display:none}.in-kanevas .primary{background:var(--accent);color:var(--accent-ink,#fff)}';
   document.head.append(style);
   let project = null, saving = null;
   const send = data => window.parent.postMessage({ kv: 'suite-event', kind: 'video', ...data }, '*');

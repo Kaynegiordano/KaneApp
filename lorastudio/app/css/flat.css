@@ -1,11 +1,14 @@
-/* KaneApp : surfaces plates et accents propres à chaque activité. */
-:root { --radius:4px; --radius-lg:5px; --ui:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif; }
+@font-face { font-family: "Outfit"; src: url("../fonts/outfit-latin.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Outfit"; src: url("../fonts/outfit-latin-ext.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+/* Lora Studio Craft : harmonisé avec KaneApp (Outfit, rayons 8-12px, surfaces Obsidian/Givre). */
+:root { --radius:8px; --radius-lg:12px; --ui:"Outfit","Segoe UI Variable Text","Segoe UI",system-ui,sans-serif; }
 .brand-mark { background:transparent url(../icon.png) center / contain no-repeat; box-shadow:none; border-radius:0; }
-.btn,.fx-btn2,.ws-btn,.fx-ebtn,.fx-tab,.suite-step,.suite-library,.suite-media,.fx-panel,.fx-view,.fx-dropzone,.fx-output-actions,.fx-acc,.fx-card,.modal,.menu { border-radius:4px; box-shadow:none; }
+.btn,.fx-btn2,.ws-btn,.fx-ebtn,.fx-tab { border-radius:7px; box-shadow:none; background-image:none; }
+.suite-step,.suite-library,.suite-media,.fx-panel,.fx-view,.fx-dropzone,.fx-output-actions,.fx-acc,.fx-card,.modal,.menu { border-radius:10px; box-shadow:none; }
 .btn,.fx-btn2,.ws-btn,.fx-ebtn { background-image:none; }
 .btn.primary,.fx-btn2.primary,.fx-generate { background:var(--accent); color:var(--accent-ink); box-shadow:none; }
-.fx-generate,.fx-interrupt,.fx-skip { border-radius:4px; }
-.fx-rail button { border-radius:3px; }
+.fx-generate,.fx-interrupt,.fx-skip { border-radius:8px; }
+.fx-rail button { border-radius:8px; }
 .suite-home-scroll { background:var(--bg); }
 .suite-hero { padding-bottom:20px; border-bottom:1px solid var(--border); }
 .suite-hero h1 { font-size:28px; letter-spacing:-.02em; }

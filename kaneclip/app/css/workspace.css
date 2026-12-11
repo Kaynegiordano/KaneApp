@@ -1,22 +1,24 @@
-/* Espace de montage : panneaux sobres et denses, repères de pistes colorés. */
+@font-face { font-family: "Outfit"; src: url("../fonts/outfit-latin.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Outfit"; src: url("../fonts/outfit-latin-ext.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+/* Espace de montage Studio Craft : darkroom moderne, repères de pistes nets et typographie Outfit. */
 :root {
-  --ui: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
-  --radius: 3px;
-  --radius-lg: 5px;
+  --ui: "Outfit", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --radius: 7px;
+  --radius-lg: 10px;
   --dock-w: 460px;
   --upper-h: 46vh;
   --header-w: 230px;
   --inspector-w: 238px;
 }
 body.theme-dark {
-  --accent: #459cdb; --accent-rgb: 69, 156, 219; --accent-2: #378bc9;
-  --bg: #1c1c1c; --chrome: #242424; --panel: #2b2b2b; --panel-2: #303030;
-  --raised: #3c3c3c; --hover: #454545; --field: #202020;
-  --border: #171717; --border-2: #484848;
-  --text: #e4e4e4; --text-2: #bfbfbf; --muted: #999;
-  --tl-bg: #222; --tl-track-a: #2b2b2b; --tl-track-b: #272727;
-  --tl-grid: rgba(255,255,255,.055); --ruler: #292929; --ruler-ink: #b4b4b4;
-  --preview-bg: #1a1a1a;
+  --accent: #6366f1; --accent-rgb: 99, 102, 241; --accent-2: #818cf8;
+  --bg: #0e1015; --chrome: #13161d; --panel: #171b23; --panel-2: #1c212c;
+  --raised: #222836; --hover: #293142; --field: #10131a;
+  --border: #252b36; --border-2: #353f52;
+  --text: #e8ecf4; --text-2: #a8b2c4; --muted: #7c8698;
+  --tl-bg: #0b0d12; --tl-track-a: #151922; --tl-track-b: #12151d;
+  --tl-grid: rgba(255,255,255,.055); --ruler: #13161d; --ruler-ink: #8a94a6;
+  --preview-bg: #080a0f;
 }
 body { font-size: 12px; line-height: 1.4; }
 button, input, select { font-size: 12px; }

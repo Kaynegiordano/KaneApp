@@ -153,7 +153,7 @@ module.exports = function installSuiteBridge(kind) {
       for (const [key, value] of Object.entries(map)) root.style.setProperty(key, p.colors?.[value] || '');
       let style = document.getElementById('kanevas-suite-style');
       if (!style) { style = document.createElement('style'); style.id = 'kanevas-suite-style'; document.head.appendChild(style); }
-      style.textContent = '#haut .logo,#nouvBtn,#dossierBtn{display:none}body{background:var(--bg);color:var(--text);font-family:var(--ui)}#haut,#cote{background:var(--panel);border-color:var(--border)}button,input,select,textarea,.bloc,.onglets{border-radius:3px;box-shadow:none;background-image:none}button{background:var(--raised);color:var(--text)}input[type=text],select,textarea{background:var(--field)}button.magique,button.grand,button.actif{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}';
+      style.textContent = '#haut .logo,#nouvBtn,#dossierBtn{display:none}body{background:var(--bg);color:var(--text);font-family:var(--ui)}#haut,#cote{background:var(--panel);border-color:var(--border)}button,input,select,textarea,.bloc,.onglets{border-radius:8px;box-shadow:none;background-image:none}button{background:var(--raised);color:var(--text)}input[type=text],select,textarea{background:var(--field)}button.magique,button.grand,button.actif{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}';
       for (const [id, text] of [['oPeindre', '1. Zones'], ['animer', '2. Animer'], ['oApercu', '3. Aperçu'], ['videoBtn', '4. Exporter'], ['superBtn', 'Animation automatique']]) {
         const el = document.getElementById(id); if (el) el.textContent = text;
       }
@@ -170,7 +170,7 @@ module.exports = function installSuiteBridge(kind) {
       root.style.setProperty('--border-color', p.colors?.['--border'] || '');
       let style = document.getElementById('kanevas-comfy-flat');
       if (!style) { style = document.createElement('style'); style.id = 'kanevas-comfy-flat'; document.head.append(style); }
-      style.textContent = 'body{font-family:var(--ui);background:var(--bg);color:var(--text)}button,.p-button,.p-dialog,.p-panel,.comfy-menu,.comfyui-menu{border-radius:3px!important;box-shadow:none!important;background-image:none!important}.p-dialog,.p-panel,.comfy-menu,.comfyui-menu{background:var(--panel);color:var(--text);border-color:var(--border)}';
+      style.textContent = 'body{font-family:var(--ui);background:var(--bg);color:var(--text)}button,.p-button,.p-dialog,.p-panel,.comfy-menu,.comfyui-menu{border-radius:8px!important;box-shadow:none!important;background-image:none!important}.p-dialog,.p-panel,.comfy-menu,.comfyui-menu{background:var(--panel);color:var(--text);border-color:var(--border)}';
     }
   }
   window.addEventListener('message', async e => {
