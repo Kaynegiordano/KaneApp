@@ -7,7 +7,7 @@
     lora: { label: 'Lora Studio', engine: 'LoRA & Merge', icon: 'layers', svc: false,
       help: 'Entraînez vos LoRA ANIMA et fusionnez vos modèles directement dans KaneApp.' },
     wallpaper: { label: 'Animation Live2D', engine: 'Live2D Studio', icon: 'sparkles', svc: true,
-      help: 'Studio temps réel Live2D (flux cheveux/eau, visage 3D, normales, webcam) + double export Scène WE & Puppet Warp.' },
+      help: 'Studio temps réel Live2D (flux cheveux/eau, visage 3D, normales) + double export Scène WE & Puppet Warp.' },
     comfyui: { label: 'Vidéo IA', engine: 'ComfyUI', icon: 'grid', svc: true,
       help: 'Préparez un workflow avec une image du projet, puis personnalisez son graphe dans ComfyUI.' },
     kanedlss: { label: 'Kane DLSS', engine: 'FL2VA · NVlabs · RIFE', icon: 'upscale', svc: false,
