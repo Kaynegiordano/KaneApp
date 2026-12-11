@@ -83,11 +83,20 @@
       const reply = (value, error) => window.parent.postMessage({ kv: 'suite-response', id: m.id, ...(error ? { error: String(error) } : { value }) }, '*');
       try {
         if (m.op === 'theme') {
-          const dark = !!m.dark;
-          document.body.classList.remove(...Object.values(THEMES).map(x => x.cls));
-          document.body.classList.add(dark ? 'theme-dark' : 'theme-light');
-          const hex = /^#[\da-f]{6}$/i.test(m.accent || '') ? m.accent : (dark ? '#c98a2e' : '#b87a1e');
-          const acc = U.parseHex(hex), root = document.documentElement.style;
+          const tName = m.theme === 'dark' || m.theme === 'graphite' || m.theme === 'light'
+            ? m.theme
+            : (m.dark ? 'dark' : 'light');
+          const dark = tName !== 'light';
+          document.body.classList.remove(...Object.values(THEMES).map(x => x.cls), 'theme-graphite');
+          document.body.classList.add(tName === 'graphite' ? 'theme-dark' : (dark ? 'theme-dark' : 'theme-light'));
+          const root = document.documentElement.style;
+          if (m.colors && typeof m.colors === 'object') {
+            for (const [k, v] of Object.entries(m.colors)) {
+              if (/^--[\w-]+$/.test(k) && typeof v === 'string' && v) root.setProperty(k, v);
+            }
+          }
+          const hex = /^#[\da-f]{6}$/i.test(m.colors?.['--accent'] || m.accent || '') ? (m.colors?.['--accent'] || m.accent) : (dark ? '#d98a1c' : '#b87a1e');
+          const acc = U.parseHex(hex);
           const lighter = U.hex({ r: acc.r + (255 - acc.r) * 0.18, g: acc.g + (255 - acc.g) * 0.18, b: acc.b + (255 - acc.b) * 0.18 });
           root.setProperty('--accent', U.hex(acc));
           root.setProperty('--accent-rgb', `${acc.r}, ${acc.g}, ${acc.b}`);

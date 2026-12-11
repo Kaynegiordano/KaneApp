@@ -8,9 +8,9 @@ body { display: flex; flex-direction: column; }
 }
 .ls-brand { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 13px; color: var(--text); }
 .ls-brand img { width: 20px; height: 20px; }
-/* Mode intégré dans KaneApp : pas de barre de fenêtre ni de marge boutons Windows */
-html.in-kanevas #ls-bar { padding-right: 12px; -webkit-app-region: no-drag; }
-html.in-kanevas .ls-brand, html.in-kanevas .ls-theme { display: none; }
+/* Mode intégré dans KaneApp : pas de barre de fenêtre ni de doublon VRAM */
+html.in-kanevas #ls-bar { padding-right: 14px; -webkit-app-region: no-drag; background: var(--chrome, var(--panel)); }
+html.in-kanevas .ls-brand, html.in-kanevas .ls-theme, html.in-kanevas #ls-vram { display: none; }
 html.in-kanevas .ls-drag { -webkit-app-region: no-drag; }
 #ls-tabs { display: flex; gap: 2px; -webkit-app-region: no-drag; }
 #ls-tabs button {

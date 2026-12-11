@@ -29,60 +29,60 @@
 
 body.theme-dark {
   color-scheme: dark;
-  --bg: #111317;
-  --chrome: #16181d;
-  --panel: #1b1e24;
-  --panel-2: #20242b;
-  --raised: #262a32;
-  --hover: #2c313a;
-  --field: #121419;
-  --border: #2a2f38;
-  --border-2: #353b46;
-  --text: #e3e7ee;
-  --text-2: #b9c0cc;
-  --muted: #7f8896;
-  --workspace: #0e1013;
-  --shadow: 0 10px 30px rgba(0,0,0,.45), 0 2px 6px rgba(0,0,0,.35);
-  --ruler: #181b20;
+  --bg: #0e1015;
+  --chrome: #13161d;
+  --panel: #171b23;
+  --panel-2: #1d222c;
+  --raised: #242a36;
+  --hover: #2b3240;
+  --field: #10131a;
+  --border: #252b36;
+  --border-2: #333b4a;
+  --text: #e8ecf4;
+  --text-2: #b6bfce;
+  --muted: #7c8698;
+  --workspace: #0b0d12;
+  --shadow: 0 14px 36px rgba(0,0,0,.52), 0 2px 8px rgba(0,0,0,.35);
+  --ruler: #151820;
   --ruler-ink: #6f7886;
 }
 body.theme-graphite {
   color-scheme: dark;
-  --bg: #2b2b2b;
-  --chrome: #323232;
-  --panel: #383838;
-  --panel-2: #3e3e3e;
-  --raised: #474747;
-  --hover: #4f4f4f;
-  --field: #2a2a2a;
-  --border: #2a2a2a;
-  --border-2: #555;
-  --text: #ececec;
-  --text-2: #cfcfcf;
-  --muted: #a0a0a0;
-  --workspace: #262626;
-  --shadow: 0 10px 30px rgba(0,0,0,.4), 0 2px 6px rgba(0,0,0,.3);
-  --ruler: #303030;
-  --ruler-ink: #9a9a9a;
+  --bg: #24262b;
+  --chrome: #2c2e33;
+  --panel: #32353b;
+  --panel-2: #393c43;
+  --raised: #42464e;
+  --hover: #4b5059;
+  --field: #212328;
+  --border: #3f434b;
+  --border-2: #525761;
+  --text: #eef0f4;
+  --text-2: #c9cdd6;
+  --muted: #979da8;
+  --workspace: #1f2126;
+  --shadow: 0 14px 36px rgba(0,0,0,.44), 0 2px 8px rgba(0,0,0,.28);
+  --ruler: #292b30;
+  --ruler-ink: #9298a4;
 }
 body.theme-light {
   color-scheme: light;
-  --bg: #eef1f4;
-  --chrome: #f4f6f8;
+  --bg: #f1f4f9;
+  --chrome: #f6f8fb;
   --panel: #ffffff;
-  --panel-2: #f4f6f8;
-  --raised: #eef1f4;
-  --hover: #e6eaef;
-  --field: #f8fafb;
-  --border: #dde3ea;
-  --border-2: #cbd4df;
-  --text: #1d2530;
-  --text-2: #3b4552;
-  --muted: #5b6675;
-  --workspace: #eef1f4;
-  --shadow: 0 1px 2px rgba(20,30,50,.06), 0 4px 16px rgba(20,30,50,.04);
-  --ruler: #f4f6f8;
-  --ruler-ink: #5b6675;
+  --panel-2: #f4f7fb;
+  --raised: #ebf0f6;
+  --hover: #e2e8f1;
+  --field: #f8fafc;
+  --border: #dce3ee;
+  --border-2: #c5d0df;
+  --text: #161e2b;
+  --text-2: #394659;
+  --muted: #64748b;
+  --workspace: #edf1f7;
+  --shadow: 0 12px 32px rgba(15,23,42,.12), 0 2px 6px rgba(15,23,42,.06);
+  --ruler: #f5f7fa;
+  --ruler-ink: #64748b;
 }
 
 * { box-sizing: border-box; }
@@ -1041,7 +1041,7 @@ body.ws-ext #ws-ext { display: flex; flex: 1; min-width: 0; min-height: 0; backg
 .wx-bar .btn.on { border-color: var(--accent); color: var(--accent); }
 .wx-body { flex: 1; min-height: 0; display: flex; }
 .wx-frame { flex: 1; min-width: 0; display: flex; }
-.wx-iframe { flex: 1; width: 100%; height: 100%; border: 0; background: #111; }
+.wx-iframe { flex: 1; width: 100%; height: 100%; border: 0; background: var(--bg); }
 .wx-empty { margin: auto; max-width: 520px; display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; color: var(--text-2); padding: 24px; }
 .wx-empty .wx-icon svg { width: 46px; height: 46px; opacity: .5; }
 .wx-empty b { font-size: 18px; color: var(--text); }
@@ -1084,10 +1084,14 @@ body.pf-reduce-motion *, body.pf-reduce-motion *::before, body.pf-reduce-motion 
 body.pf-home-empty .suite-home-scroll::before { content: "Tout est masqué sur cet écran. Rétablissez-le dans Préférences › Affichage (Ctrl+K)."; display: block; margin: 80px auto; max-width: 420px; text-align: center; color: var(--muted); }
 
 /* ------------------------------------------------------------ panneau vertical KaneApp (bouton K) */
-.brand.kn-brand { cursor: pointer; border-radius: 8px; }
-.brand.kn-brand:hover .brand-mark { filter: brightness(1.15); }
-.brand.kn-brand.kn-on .brand-mark { outline: 2px solid var(--accent-2); outline-offset: 2px; }
-#kane-nav { position: fixed; left: 0; top: var(--titlebar-h); bottom: 0; width: 236px; z-index: 90; display: flex; flex-direction: column; gap: 6px; padding: 12px 10px; background: var(--chrome); border-right: 1px solid var(--border); box-shadow: 8px 0 26px rgba(0,0,0,.28); overflow: auto; animation: kn-in .14s ease-out; }
+.brand.kn-brand { cursor: pointer; display: inline-flex; align-items: center; gap: 7px; padding: 3px 9px 3px 6px; margin-right: 4px; border-radius: 8px; border: 1px solid transparent; transition: background .14s, border-color .14s; -webkit-app-region: no-drag; flex-shrink: 0; }
+.brand.kn-brand:hover { background: var(--hover); border-color: var(--border); }
+.brand.kn-brand.kn-on { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
+.brand.kn-brand .kn-current { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--text); white-space: nowrap; }
+.brand.kn-brand .kn-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex-shrink: 0; }
+.brand.kn-brand .kn-caret { font-size: 10px; color: var(--muted); margin-left: -1px; }
+body:not([data-space="edit"]) #workspace-actions .only-edit { display: none; }
+#kane-nav { position: fixed; left: 0; top: var(--titlebar-h); bottom: 0; width: 236px; z-index: 90; display: flex; flex-direction: column; gap: 6px; padding: 12px 10px; background: color-mix(in srgb, var(--chrome) 95%, transparent); backdrop-filter: blur(14px); border-right: 1px solid var(--border); box-shadow: 10px 0 32px rgba(0,0,0,.28); overflow: auto; animation: kn-in .14s ease-out; }
 #kane-nav[hidden] { display: none; }
 @keyframes kn-in { from { transform: translateX(-14px); opacity: 0; } to { transform: none; opacity: 1; } }
 html.kn-pinned #kane-nav { box-shadow: none; animation: none; }

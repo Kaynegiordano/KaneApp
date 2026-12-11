@@ -107,6 +107,11 @@
   };
   KS.on('ui-ready', () => {
     const box = KS.$('#workspace-actions'); if (!box) return;
-    box.prepend(KS.ui.iconBtn('search', 'Rechercher une commande (Ctrl+Maj+P)', () => P.open(), '.sm'));
+    const pill = h('button.kp-trigger', { type: 'button', title: 'Rechercher une commande, un outil ou un espace (Ctrl+Maj+P)', 'aria-label': 'Rechercher une commande' },
+      h('span.kp-trig-ico', { html: KS.icon('search') }),
+      h('span.kp-trig-txt', { text: 'Rechercher…' }),
+      h('kbd.kp-trig-kb', { text: 'Ctrl+Maj+P' }));
+    pill.addEventListener('click', () => P.open());
+    box.prepend(pill);
   });
 })();

@@ -4,7 +4,7 @@
   const U = KS.util, h = KS.h, ui = KS.ui, V = KS.view, T = KS.tools;
 
   /* ---------------------------------------------------------------- thème */
-  const CHROME = { dark: ['#16181d', '#c3cad6'], graphite: ['#323232', '#dddddd'], light: ['#f4f6f8', '#3b4552'] };
+  const CHROME = { dark: ['#13161d', '#c8d0dc'], graphite: ['#2c2e33', '#e2e4e9'], light: ['#f6f8fb', '#334155'] };
   KS.applyPrefs = () => {
     const p = KS.prefs;
     document.body.classList.remove('theme-dark', 'theme-graphite', 'theme-light');
@@ -199,9 +199,12 @@
       theme.innerHTML = KS.icon(KS.prefs.theme === 'light' ? 'moon' : 'sun');
     }, '.sm');
     const enhance = ui.iconBtn('sparkles', 'Amélioration rapide (Ctrl+Maj+Q) : 20 % de ton, contraste et couleur automatiques, plus un peu de vibrance, de clarté et de netteté', () => KS.cmd.quickEnhance(), '.sm');
-    enhance.classList.add('ws-enhance');
-    box.append(enhance,
-      ui.iconBtn('undo', 'Annuler (Ctrl+Z)', () => KS.cmd.undo(), '.sm'), ui.iconBtn('redo', 'Rétablir (Ctrl+Maj+Z)', () => KS.cmd.redo(), '.sm'),
+    enhance.classList.add('ws-enhance', 'only-edit');
+    const undoBtn = ui.iconBtn('undo', 'Annuler (Ctrl+Z)', () => KS.cmd.undo(), '.sm');
+    const redoBtn = ui.iconBtn('redo', 'Rétablir (Ctrl+Maj+Z)', () => KS.cmd.redo(), '.sm');
+    undoBtn.classList.add('only-edit');
+    redoBtn.classList.add('only-edit');
+    box.append(enhance, undoBtn, redoBtn,
       ui.iconBtn('keyboard', 'Raccourcis clavier (F1)', () => KS.dialogs.shortcuts(), '.sm'), theme,
       ui.iconBtn('settings', 'Préférences (Ctrl+K)', () => KS.dialogs.prefs(), '.sm'));
   }

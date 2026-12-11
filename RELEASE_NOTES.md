@@ -1,3 +1,10 @@
+# 1.55.0 — Refonte visuelle « Studio Craft » & ergonomie unifiée
+
+- **Accueil Bento 2 + 3 + 2 équilibré** : les 7 espaces de la suite (`Studio IA`, `Retouche`, `Lora Studio`, `Animation`, `Vidéo IA`, `Kane DLSS`, `Montage`) s’alignent sans aucune carte orpheline, avec pastilles d’icônes teintées par espace, filet d’accent au survol, badges d’état en direct (`Moteur prêt`, `Ouvert`, `Liée au projet`, calques) et actions rapides (`Nouveau document`, `Importer…`).
+- **Typographie & surfaces calibrées** : restauration de la police embarquée `Outfit`, thèmes **Obsidian Studio** (sombre), **Graphite** et **Givre** (clair) affinés, flous translucides sur les menus/modales/panneau de navigation, et disparition du flash noir des espaces intégrés.
+- **Barre de titre plus lisible** : indicateur d’espace actif dans le badge marque (`[K] • Espace ▾`), masquage contextuel des outils réservés à Retouche hors de cet espace, et véritable pilule de recherche rapide (`Rechercher… Ctrl+Maj+P`) adaptative.
+- **Correctif Lora Studio intégré** : propagation correcte du thème (`Sombre`, `Graphite`, `Clair`) et de la palette vers l’espace Lora Studio, avec masquage de la barre VRAM redondante lorsqu’il est ouvert dans KaneApp.
+
 # 1.54.0 — Lora Studio intégré & refonte Animation Live2D v5.0
 
 - **Lora Studio intégré à KaneApp** : l'atelier d'entraînement LoRA ANIMA et le Merge vivent désormais directement dans un espace dédié de KaneApp (onglet « Lora Studio », carte d'accueil, envoi direct d'images depuis la Bibliothèque du projet, bouton dédié dans l'onglet LoRA de Studio IA, « Essayer » direct dans Studio IA, garde-fou fermeture et jauge VRAM temps réel).

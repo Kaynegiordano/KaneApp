@@ -4,11 +4,17 @@
   const A = KS.appearance = {
     active: 'project',
     labels: { project: 'Projet · KaneApp', edit: 'Retouche', studio: 'Studio IA', lora: 'Lora Studio', wallpaper: 'Animation Live2D', comfyui: 'Vidéo IA', video: 'Montage' },
-    defaults: { project: '#647e9d', edit: '#5b83ad', studio: '#8975b3', lora: '#c98a2e', wallpaper: '#52958a', comfyui: '#b08a62', video: '#71839f' },
+    shortLabels: { project: 'Projet', edit: 'Retouche', studio: 'Studio IA', lora: 'Lora Studio', wallpaper: 'Animation Live2D', comfyui: 'Vidéo IA', video: 'Montage' },
+    defaults: { project: '#5b82b3', edit: '#3b82f6', studio: '#8b5cf6', lora: '#d98a1c', wallpaper: '#14b8a6', comfyui: '#e07b39', video: '#6366f1' },
   };
   A.color = id => /^#[\da-f]{6}$/i.test(KS.prefs.spaceColors?.[id] || '') ? KS.prefs.spaceColors[id] : id === 'project' ? KS.prefs.accent || A.defaults.project : A.defaults[id] || KS.prefs.accent;
   A.activate = id => {
     const next = A.labels[id] ? id : 'edit';
+    document.body.dataset.space = next;
+    const lbl = document.querySelector('#titlebar .kn-cur-label');
+    if (lbl) lbl.textContent = A.shortLabels[next] || A.labels[next] || next;
+    const dot = document.querySelector('#titlebar .kn-dot');
+    if (dot) dot.style.background = A.color(next);
     if (next !== A.active) { A.active = next; KS.applyPrefs?.(); }
     A.refreshTabs();
   };
