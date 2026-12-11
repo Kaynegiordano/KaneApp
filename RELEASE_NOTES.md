@@ -1,3 +1,9 @@
+# 1.54.0 — Lora Studio intégré & refonte Animation Live2D v5.0
+
+- **Lora Studio intégré à KaneApp** : l'atelier d'entraînement LoRA ANIMA et le Merge vivent désormais directement dans un espace dédié de KaneApp (onglet « Lora Studio », carte d'accueil, envoi direct d'images depuis la Bibliothèque du projet, bouton dédié dans l'onglet LoRA de Studio IA, « Essayer » direct dans Studio IA, garde-fou fermeture et jauge VRAM temps réel).
+- **Refonte unifiée Animation Live2D v5.0** : fusion complète d'Animation 4.3 et de Live 2D Wallpaper Studio — interface temps réel 60 i/s WebGL (flux cheveux Structure Tensor, flux eau/nuages 4 surfaces, visage LivePortrait 3D + expressions + webcam ARKit 52 / Lip-Sync, normales 3D, vue 3D éclatée, Avant/Après, Audit 0–100, découpe chirurgicale 1 clic, export vidéo NVENC) greffée sur le socle multi-projets de KaneApp (inventaire anime WD14/YOLO, inpainting local Forge/Anima, aller-retour PSD avec Retouche, verrou VRAM partagé, et double export Wallpaper Engine : **Scène Live2D Shaders** + **Scène Puppet Warp natif `.mdl`**).
+- **Hygiène GPU renforcée** : la découpe en calques depuis Retouche (`animation-cut`) et les opérations GPU Live2D déchargent automatiquement le checkpoint de Studio IA avant exécution.
+
 # 1.53.4 — Démarrage accéléré de Studio IA et Vidéo IA (ComfyUI)
 
 - **Studio IA & Vidéo IA** : les vérifications `git fetch` sur Studio IA, ComfyUI et ses extensions (`custom_nodes`) sont espacées de **6 h** (avec un délai réseau plafonné à 6 s), ce qui lance Python immédiatement le reste du temps.

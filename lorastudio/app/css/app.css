@@ -1,0 +1,91 @@
+/* Lora Studio : la fenêtre (barre de titre avec les deux ateliers) ; les ateliers gardent les styles du Studio de KaneApp. */
+html, body { height: 100%; margin: 0; overflow: hidden; }
+body { display: flex; flex-direction: column; }
+#ls-bar {
+  height: 40px; flex: none; display: flex; align-items: center; gap: 14px; padding: 0 0 0 12px;
+  padding-right: calc(140px + 8px);                       /* boutons Windows (titleBarOverlay) */
+  background: var(--panel); border-bottom: 1px solid var(--border); -webkit-app-region: drag; user-select: none;
+}
+.ls-brand { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 13px; color: var(--text); }
+.ls-brand img { width: 20px; height: 20px; }
+/* Mode intégré dans KaneApp : pas de barre de fenêtre ni de marge boutons Windows */
+html.in-kanevas #ls-bar { padding-right: 12px; -webkit-app-region: no-drag; }
+html.in-kanevas .ls-brand, html.in-kanevas .ls-theme { display: none; }
+html.in-kanevas .ls-drag { -webkit-app-region: no-drag; }
+#ls-tabs { display: flex; gap: 2px; -webkit-app-region: no-drag; }
+#ls-tabs button {
+  border: 0; background: transparent; color: var(--text-2); font: inherit; font-size: 13px; padding: 6px 12px; border-radius: 7px; cursor: pointer;
+}
+#ls-tabs button:hover { background: var(--accent-soft); color: var(--text); }
+#ls-tabs button.on { background: var(--accent-soft); color: var(--accent-2); font-weight: 600; }
+.ls-drag { flex: 1; align-self: stretch; }
+.ls-gpu { font-size: 12px; color: var(--text-2); -webkit-app-region: no-drag; white-space: nowrap; }
+.ls-gpu b { color: var(--text); font-weight: 600; }
+#ls-main { flex: 1; min-height: 0; overflow: auto; }
+
+/* Barre de VRAM (gpubar.js) : dans la barre de titre, et détaillée dans la carte d'entraînement */
+.gpu-meter { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-2); white-space: nowrap; -webkit-app-region: no-drag; --gpu: var(--ok); }
+.gpu-meter[data-level="high"] { --gpu: #d08a00; }
+.gpu-meter[data-level="full"] { --gpu: var(--danger); }
+.gpu-meter[data-level="none"] { --gpu: var(--border-2); }
+.gpu-lbl { font-weight: 600; color: var(--text); }
+.gpu-track { position: relative; width: 110px; height: 8px; border-radius: 4px; background: var(--border-2); overflow: hidden; flex: none; }
+.gpu-track > i { display: block; height: 100%; border-radius: 4px; background: var(--gpu); transition: width .6s, background .3s; }
+.gpu-track > u { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--text); opacity: .55; }
+.gpu-track > u[hidden] { display: none; }
+.gpu-txt { font-variant-numeric: tabular-nums; }
+.gpu-meter[data-level="high"] .gpu-txt, .gpu-meter[data-level="full"] .gpu-txt { color: var(--gpu); font-weight: 600; }
+.gpu-meter.detail { flex-wrap: wrap; white-space: normal; }
+.gpu-meter.detail .gpu-track { flex: 1; min-width: 160px; width: auto; height: 10px; border-radius: 5px; }
+.gpu-note { flex-basis: 100%; padding: 7px 10px; border: 1px solid var(--gpu); border-radius: 8px; color: var(--text); font-size: 12.5px; line-height: 1.45; }
+.gpu-note[hidden] { display: none; }
+@media (max-width: 1250px) { #ls-gpu { display: none; } }
+
+/* Thème Bleu : bleu nuit, accent bleu (app.js) */
+body.theme-blue {
+  color-scheme: dark;
+  --bg: #0c1728; --chrome: #101d33; --panel: #13223b; --panel-2: #182a47; --raised: #1e3354; --hover: #254066; --field: #0b1524;
+  --border: #22395c; --border-2: #2f4a73; --text: #e4ecf8; --text-2: #b6c6de; --muted: #7f93b3; --workspace: #0a1322;
+  --shadow: 0 10px 30px rgba(0,0,0,.45), 0 2px 6px rgba(0,0,0,.35); --ruler: #101d33; --ruler-ink: #7f93b3;
+}
+body.theme-dark, body.theme-blue { --ok: #35c383; --danger: #ef6a52; --warn: #e0a030; }
+.ls-theme { border: 1px solid var(--border); background: transparent; color: var(--text-2); font: inherit; font-size: 12px; height: 26px; padding: 0 10px; border-radius: 6px; cursor: pointer; white-space: nowrap; -webkit-app-region: no-drag; }
+.ls-theme:hover { background: var(--accent-soft); color: var(--text); border-color: var(--accent); }
+
+/* Barre de progression en couleur (KS.bar, shell.js) */
+.lt-prog { display: flex; align-items: center; gap: 10px; --prog: linear-gradient(90deg, #8b5cf6, #3b82f6 45%, #06b6d4 75%, #22c55e); }
+.lt-prog .lt-bar { flex: 1; height: 14px; border-radius: 7px; background: var(--border-2); overflow: hidden; }
+.lt-prog { --stripes: linear-gradient(transparent, transparent); }
+.lt-prog[data-state="running"], .lt-prog[data-state="waiting"] { --stripes: linear-gradient(135deg, rgba(255,255,255,.22) 25%, transparent 25%, transparent 50%, rgba(255,255,255,.22) 50%, rgba(255,255,255,.22) 75%, transparent 75%); }
+.lt-prog .lt-bar > i {
+  display: block; height: 100%; border-radius: 7px; transition: width .5s;
+  background-image: var(--stripes), var(--prog); background-size: 28px 28px, 100% 100%; background-repeat: repeat, no-repeat;
+}
+.lt-pct { min-width: 44px; text-align: right; font-weight: 600; font-size: 12.5px; font-variant-numeric: tabular-nums; color: var(--text); white-space: nowrap; }
+.lt-pct:empty { display: none; }
+.lt-prog[data-state="running"] .lt-bar > i, .lt-prog[data-state="waiting"] .lt-bar > i { animation: lt-stripes 1s linear infinite; }
+.lt-prog[data-state="waiting"] .lt-bar > i { opacity: .45; }
+.lt-prog[data-state="done"] { --prog: linear-gradient(90deg, var(--ok), var(--ok)); }
+.lt-prog[data-state="error"] { --prog: linear-gradient(90deg, var(--danger), var(--danger)); }
+.lt-prog[data-state="stopped"] { --prog: linear-gradient(90deg, #d08a00, #d08a00); }
+.lt-prog[data-state="done"] .lt-pct { color: var(--ok); }
+.lt-prog[data-state="error"] .lt-pct { color: var(--danger); }
+.lt-prog[data-state="stopped"] .lt-pct { color: #d08a00; }
+@keyframes lt-stripes { from { background-position: 0 0, 0 0; } to { background-position: 28px 0, 0 0; } }
+@media (prefers-reduced-motion: reduce) { .lt-prog .lt-bar > i { animation: none !important; } }
+
+/* Image d'aperçu agrandie (clic sur une image d'époque) */
+.lt-zoomable { cursor: zoom-in; }
+.lt-zoom { position: fixed; inset: 0; z-index: 600; display: grid; place-items: center; padding: 48px 24px 24px; background: rgba(0, 0, 0, .86); cursor: zoom-out; }
+.lt-zoom img { max-width: 100%; max-height: calc(100vh - 72px); border-radius: 8px; object-fit: contain; }
+
+/* Estimation de VRAM avant de lancer (lorastudio.js, vramView) */
+.lt-vplan { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; font-size: 12.5px; }
+.lt-vplan > span:first-child { flex-basis: 100%; }
+.lt-vplan.short { border-color: var(--danger); background: color-mix(in srgb, var(--danger) 8%, transparent); }
+/* Vérification des images (auditView) */
+.lt-audit { display: flex; flex-direction: column; gap: 6px; max-height: 360px; overflow: auto; }
+.lt-audit.ok { color: var(--ok); font-size: 12.5px; max-height: none; }
+.lt-issue { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 6px; border: 1px solid var(--border); border-radius: 8px; }
+.lt-issue img { width: 48px; height: 48px; object-fit: cover; border-radius: 6px; }
+.lt-issue .fx-info { overflow: hidden; text-overflow: ellipsis; }

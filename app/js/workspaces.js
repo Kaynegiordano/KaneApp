@@ -4,8 +4,10 @@
   const h = KS.h, ui = KS.ui, C = KS.cmd, N = KS.native;
   if (!N?.svcStatus) return;
   const WS = {
-    wallpaper: { label: 'Animation Wallpaper Engine', engine: 'Wallpaper Animator', icon: 'sparkles', svc: true,
-      help: 'Peignez les zones, réglez leurs mouvements et créez une boucle ou un fond d’écran interactif.' },
+    lora: { label: 'Lora Studio', engine: 'LoRA & Merge', icon: 'layers', svc: false,
+      help: 'Entraînez vos LoRA ANIMA et fusionnez vos modèles directement dans KaneApp.' },
+    wallpaper: { label: 'Animation Live2D', engine: 'Live2D Studio', icon: 'sparkles', svc: true,
+      help: 'Studio temps réel Live2D (flux cheveux/eau, visage 3D, normales, webcam) + double export Scène WE & Puppet Warp.' },
     comfyui: { label: 'Vidéo IA', engine: 'ComfyUI', icon: 'grid', svc: true,
       help: 'Préparez un workflow avec une image du projet, puis personnalisez son graphe dans ComfyUI.' },
     video: { label: 'Montage', engine: 'KaneClip', icon: 'play', svc: false,
@@ -39,7 +41,7 @@
   function renderBar(id) {
     const E = WX.el[id]; if (!E) return;
     const W = WS[id], s = WX.st[id];
-    if (id === 'video') { E.bar.style.display = 'none'; return; }
+    if (id === 'video' || id === 'lora') { E.bar.style.display = 'none'; return; }
     const btn = (label, fn, disabled = false) => { const b = ui.btn(label, () => KS.suite?.run(label, fn).catch(() => {}), '.small'); b.disabled = disabled; return b; };
     const subtitle = id === 'video' ? KS.suite?.project?.name || W.engine : E.title || W.engine;
     const controls = [h('div.wx-identity', h('b', { text: W.label }), h('span', { text: subtitle, title: subtitle }))];
@@ -77,7 +79,7 @@
     if (E.frame || E.loading) return;
     E.loading = true;
     try {
-      const url = id === 'video' ? await N.kcUrl() : s.url;
+      const url = id === 'video' ? await N.kcUrl() : id === 'lora' ? await N.lsUrl() : s.url;
       const frame = h('iframe.wx-iframe', { src: url, title: W.label, allow: 'clipboard-read; clipboard-write; autoplay; fullscreen' });
       E.frame = frame; E.ready = false;
       frame.addEventListener('load', () => { E.loaded = true; setTimeout(() => WX.theme(id), 250); });
@@ -151,6 +153,8 @@
     if (id === 'video') {
       if (E?.ready) await WX.request(id, 'stop');
       await N.kcStop();
+    } else if (id === 'lora') {
+      await N.lsStop?.();
     } else {
       const s = await N.svcStop(id, true); WX.st[id] = s;
     }
@@ -172,7 +176,7 @@
     document.querySelectorAll('.ws-btn[data-v]').forEach(b => {
       const id = b.dataset.v;
       b.classList.toggle('on', id === cur); b.setAttribute('aria-current', id === cur ? 'page' : 'false');
-      b.dataset.running = String(id === 'studio' ? KS.engine?.ready() : id === 'video' ? !!WX.el.video?.frame : !!WX.st[id] && up(WX.st[id]));
+      b.dataset.running = String(id === 'studio' ? KS.engine?.ready() : (id === 'video' || id === 'lora') ? !!WX.el[id]?.frame : !!WX.st[id] && up(WX.st[id]));
     });
     for (const id in WX.el) renderBar(id);
   }
@@ -206,8 +210,13 @@
       const [id, E] = Object.entries(WX.el).find(([, x]) => e.source === x.frame?.contentWindow) || [];
       if (!id || !e.data) return;
       const expected = id === 'comfyui' ? 'http://127.0.0.1:8188' : id === 'wallpaper' ? 'http://127.0.0.1:8780' : 'null';
-      if (e.origin !== expected && !(id === 'video' && e.origin === 'file://')) return;
+      if (e.origin !== expected && !((id === 'video' || id === 'lora') && e.origin === 'file://')) return;
       const m = e.data;
+      if (m.kv === 'ls-send-to-kaneapp' && id === 'lora') {
+        if (m.prompt) KS.studioApi?.addToPrompt?.(String(m.prompt)).catch(err => KS.toast(err.message, 'err'));
+        else if (m.file) { go(null); KS.io.openPath(String(m.file)).catch(err => KS.toast(err.message, 'err')); }
+        return;
+      }
       if (m.kv === 'suite-native-request' && id === 'wallpaper' && m.op === 'animation-import') {
         let result;
         try { const opened = await KS.suite.run('Ouverture de l’image dans Animation Wallpaper Engine', () => KS.suite.importAnimation({ name:m.name, data:m.data })); result = { ok:true, opened }; }
@@ -231,6 +240,16 @@
         try { result = { ok: true, ...(await KS.suite.run('Découpe en calques dans Retouche', () => C.cutAnimationProject(String(m.dossier || '')))) }; }
         catch (err) { result = { ok: false, error: err.message }; }
         if (E.frame?.contentWindow === e.source) e.source.postMessage({ kv: 'suite-native-response', id: m.id, ...result }, e.origin);
+        return;
+      }
+      if (m.kv === 'suite-native-request' && id === 'wallpaper' && m.op === 'animation-gpu-release') {
+        let result;
+        if (KS.studioApi.isBusy()) result = { ok: false, error: 'Le Studio génère encore une image. Attendez sa fin avant Animation Live2D.' };
+        else {
+          try { result = await N.animationGpuRelease(); } catch (err) { result = { ok: false, error: err.message }; }
+        }
+        if (!result.ok) KS.toast(result.error, 'err', 6000);
+        E.frame?.contentWindow.postMessage({ kv: 'suite-native-response', id: m.id, ...result }, expected);
         return;
       }
       if (m.kv === 'suite-native-request' && id === 'wallpaper' && m.op === 'animation-run') {
@@ -257,6 +276,13 @@
   }, 0));
   KS.beforeClose = async () => {
     try { if ((await N.runtimeMigrationState?.())?.running) { KS.toast('La migration continue. Attendez sa fin avant de quitter KaneApp.', 'info', 5000); return false; } } catch { /* version sans migration */ }
+    if (WX.el.lora?.frame) {
+      const guard = await N.lsCloseGuard?.().catch(() => '');
+      if (guard) {
+        const quit = await KS.confirm(guard, { title: 'Lora Studio', ok: 'Quitter quand même', danger: true });
+        if (!quit) return false;
+      }
+    }
     if (WX.el.video?.ready) { try { await WX.request('video', 'save'); } catch (e) { KS.toast(e.message, 'err'); return false; } }
     // Un échec d'enregistrement d'Animation ne doit jamais empêcher de quitter : on demande (1.34.1)
     if (WX.el.wallpaper?.ready) {

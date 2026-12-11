@@ -22,10 +22,14 @@ module.exports = function services({ getWin, root, engine, managed = () => ({ ac
       cmd: d => [path.join(d, 'venv', 'Scripts', 'python.exe'), ['-u', path.join(d, 'main.py'), '--port', '8188', '--listen', '127.0.0.1', '--disable-auto-launch', '--enable-manager', '--output-directory', outputs.directory('comfyui')]],
     },
     wallpaper: {
-      name: 'Wallpaper Engine Animator', port: 8780, ping: '/api/projets',
+      name: 'Animation Live2D Studio', port: 8780, ping: '/api/projets',
       dir: () => directory('wallpaper', path.join(root(), 'wallpaper-engine-animator')),
-      check: d => fs.existsSync(path.join(d, 'outils', 'peintre.py')) && fs.existsSync(path.join(d, 'venv', 'Scripts', 'python.exe')),
-      cmd: d => [path.join(d, 'venv', 'Scripts', 'python.exe'), ['-u', runtime, '--server', path.join(d, 'outils', 'peintre.py'), '--port', '8780', '--sans-navigateur']],
+      entry: d => {
+        const live = path.join(d, 'outils', 'live2d', 'server.py');
+        return fs.existsSync(live) ? live : path.join(d, 'outils', 'peintre.py');
+      },
+      check: d => (fs.existsSync(path.join(d, 'outils', 'live2d', 'server.py')) || fs.existsSync(path.join(d, 'outils', 'peintre.py'))) && fs.existsSync(path.join(d, 'venv', 'Scripts', 'python.exe')),
+      cmd: d => [path.join(d, 'venv', 'Scripts', 'python.exe'), ['-u', runtime, '--server', SV.wallpaper.entry(d), '--port', '8780', '--sans-navigateur']],
       env: async () => ({ WEA_FORGE_URL: await engine.forgeUrl(), WEA_LANCEUR_URL: 'http://127.0.0.1:' + RELAY_PORT, WEA_PROJETS: await weaProjects() }),
     },
   };
@@ -55,7 +59,9 @@ module.exports = function services({ getWin, root, engine, managed = () => ({ ac
   const adoptable = id => {
     if (!managed().active) return true;
     const d = SV[id].dir();
-    try { return !!require('./local-process.cjs').identify({ port: SV[id].port, script: path.join(d, id === 'comfyui' ? 'main.py' : 'outils/peintre.py'), python: path.join(d, 'venv/Scripts/python.exe') }); } catch { return false; }
+    const py = path.join(d, 'venv/Scripts/python.exe');
+    const scripts = id === 'comfyui' ? [path.join(d, 'main.py')] : [path.join(d, 'outils/live2d/server.py'), path.join(d, 'outils/peintre.py')];
+    try { return scripts.some(script => !!require('./local-process.cjs').identify({ port: SV[id].port, script, python: py })); } catch { return false; }
   };
 
   const COMFY_FETCH_TTL_MS = 6 * 3600 * 1000;
@@ -249,6 +255,13 @@ module.exports = function services({ getWin, root, engine, managed = () => ({ ac
   });
   const mainOnly = event => { const w = getWin(); if (!w || event.sender !== w.webContents || event.senderFrame !== w.webContents.mainFrame) throw new Error('Commande réservée à KaneApp'); };
   ipcMain.handle('animation-gpu-state', event => { mainOnly(event); return gpu.state(); });
+  ipcMain.handle('animation-gpu-release', async event => {
+    mainOnly(event);
+    try {
+      await engine.release();
+      return { ok: true };
+    } catch (e) { return { ok: false, error: e.message }; }
+  });
   ipcMain.handle('animation-run', async (event, dossier, operation, body) => {
     mainOnly(event);
     try {
@@ -283,7 +296,7 @@ module.exports = function services({ getWin, root, engine, managed = () => ({ ac
     mainOnly(event);
     try {
       const url = data => 'data:image/png;base64,' + Buffer.from(data).toString('base64');
-      const r = await post(8780, '/api/decoupe-calques', { image: url(image), alpha: url(alpha), forge: !!forge }, {}, 1800000);
+      const r = await gpu.run('decoupe-calques', () => post(8780, '/api/decoupe-calques', { image: url(image), alpha: url(alpha), forge: !!forge }, {}, 1800000), { synchronous: true });
       if (!r || !Array.isArray(r.calques)) throw new Error('Réponse de la découpe illisible');
       const bytes = s => s ? new Uint8Array(Buffer.from(s, 'base64')) : null;
       return { ok: true, taille: r.taille, journal: r.journal || [], carte: bytes(r.carte),
@@ -380,7 +393,7 @@ module.exports = function services({ getWin, root, engine, managed = () => ({ ac
   ipcMain.handle('svc-outputs', async (_e, id, limit = 60) => {
     const out = [];
     if (id === 'comfyui') await walk(path.join(root(), 'output', 'comfyui'), 3, out);
-    else if (id === 'wallpaper') await walk(await weaProjects(), 3, out, p => /[\\/]a poster video[\\/]/i.test(p) && /\.mp4$/i.test(p));
+    else if (id === 'wallpaper') await walk(await weaProjects(), 3, out, p => /[\\/]a poster video[\\/]/i.test(p) && /\.(mp4|webm|mov|gif)$/i.test(p));
     out.sort((a, b) => b.mtime - a.mtime);
     return out.slice(0, limit);
   });

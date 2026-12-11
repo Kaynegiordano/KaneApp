@@ -260,6 +260,12 @@
     }
     drawer.hidden = true; KS.toast('Image placée dans l’entrée du workflow.', 'ok');
   };
+  S.toLora = async it => {
+    await KS.ws.ensure('lora');
+    await KS.ws.request('lora', 'add-images', { paths: [it.path] });
+    drawer.hidden = true;
+    KS.toast('Image ajoutée au dataset actif de Lora Studio.', 'ok');
+  };
   S.loadWorkflow = async () => {
     const files = await N.openDialog({ filters: [{ name: 'Workflow ComfyUI', extensions: ['json'] }], multi: false }); if (!files.length) return;
     const workflow = JSON.parse(new TextDecoder().decode(files[0].data));
@@ -348,6 +354,7 @@
       it.source === 'studio' && it.info ? action('Reprendre les réglages du Studio', () => KS.studioApi.restoreCreation(it.info), '.small') : null,
       action('Retoucher une zone', () => S.toStudio(it, 'inpaint'), '.small', !image),
       action('Faire une vidéo IA', () => S.toComfy(it), '.small', !image),
+      action('Ajouter à Lora Studio', () => S.toLora(it), '.small', !image),
       N.openInKaneDlss ? action(image ? 'Animer dans Kane DLSS' : 'Améliorer dans Kane DLSS', () => N.openInKaneDlss(it.path, image ? 'image' : 'video'), '.small') : null,
       action('Afficher le fichier', () => N.showInFolder(it.path), '.small'));
     if (it.parent) { const parent = S.project.items.find(x => x.id === it.parent); if (parent) el.append(action('Voir la version précédente', () => { S.selected = parent.id; render(); }, '.small')); }
@@ -382,11 +389,12 @@
         action('Dossier du projet', () => N.openFolder(p.folder), '.small'))),
       h('div.suite-pipeline',
         pipeline('01', 'Studio IA', 'Générez des images avec vos modèles et LoRA.', 'sparkles', () => C.openStudioTab('txt2img')),
-        pipeline('02', 'Retouche', 'Composez, découpez et retouchez vos images.', 'image', () => C.toggleStudio(false)),
-        pipeline('03', 'Animation', p.animation ? 'Reprenez les mouvements du projet.' : 'Donnez vie à une illustration (Wallpaper).', 'motion', () => S.resumeAnimation()),
-        pipeline('04', 'Vidéo IA', 'Créez des séquences vidéo avec ComfyUI.', 'film', () => KS.ws.go('comfyui')),
-        pipeline('05', 'Kane DLSS', 'Générez en FL2VA, upscalez en 2K/4K et fluidifiez en 60 i/s.', 'upscale', () => N.openInKaneDlss ? N.openInKaneDlss('', 'video') : Promise.reject(new Error('Kane DLSS indisponible.'))),
-        pipeline('06', 'Montage', 'Assemblez vos plans, effets et bande son.', 'timeline', () => S.openVideo())),
+        pipeline('02', 'Lora Studio', 'Entraînez vos LoRA ANIMA et fusionnez vos modèles.', 'layers', () => KS.ws.go('lora')),
+        pipeline('03', 'Retouche', 'Composez, découpez et retouchez vos images.', 'image', () => C.toggleStudio(false)),
+        pipeline('04', 'Animation', p.animation ? 'Reprenez les mouvements du projet.' : 'Donnez vie à une illustration (Live2D & Wallpaper).', 'motion', () => S.resumeAnimation()),
+        pipeline('05', 'Vidéo IA', 'Créez des séquences vidéo avec ComfyUI.', 'film', () => KS.ws.go('comfyui')),
+        pipeline('06', 'Kane DLSS', 'Générez en FL2VA, upscalez en 2K/4K et fluidifiez en 60 i/s.', 'upscale', () => N.openInKaneDlss ? N.openInKaneDlss('', 'video') : Promise.reject(new Error('Kane DLSS indisponible.'))),
+        pipeline('07', 'Montage', 'Assemblez vos plans, effets et bande son.', 'timeline', () => S.openVideo())),
       list,
       h('footer.suite-home-footer',
         h('span', { text: 'Les médias importés et les générations du Studio sont archivés automatiquement dans ce projet.' }),

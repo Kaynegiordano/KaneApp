@@ -94,6 +94,11 @@ def server(script, args):
             super().__init__(command, *a, **kw)
 
     subprocess.Popen = AnimationPopen
+    port = int(args[args.index('--port') + 1]) if '--port' in args else 8780
+    # Moteur unifié Animation Live2D v5.0 (Flask : outils/live2d/server.py)
+    if 'serveur' not in module and 'lance' in module:
+        module['lance'](port=port, sans_navigateur='--sans-navigateur' in args)
+        return
     original_sam = context['sam']
 
     def sam(*a, **kw):
@@ -127,7 +132,6 @@ def server(script, args):
                     self.envoie(500, {'error': str(error)})
 
         context['H'] = InteractiveHandler
-    port = int(args[args.index('--port') + 1]) if '--port' in args else 8780
     module['serveur'](port).serve_forever()
 
 

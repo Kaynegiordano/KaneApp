@@ -8,16 +8,59 @@ const { contextBridge, ipcRenderer, webUtils, webFrame } = require('electron');
 //   - les autres cadres (ComfyUI…) ne reçoivent rien.
 if (!process.isMainFrame) {
   const loc = window.location;
-  if (loc.protocol === 'file:' && /\/kaneclip\/app\//i.test(decodeURIComponent(loc.pathname).replace(/\\/g, '/'))) exposeKaneClip();
+  const decodedPath = decodeURIComponent(loc.pathname).replace(/\\/g, '/');
+  if (loc.protocol === 'file:' && /\/kaneclip\/app\//i.test(decodedPath)) exposeKaneClip();
+  else if (loc.protocol === 'file:' && /\/lorastudio\/app\//i.test(decodedPath)) exposeLoraStudio();
   else if (loc.origin === 'http://127.0.0.1:8780') {
     const q = new URLSearchParams(loc.search).get('kv_projet');
     if (q) try { localStorage.setItem('atelier_projet', q); } catch { /* stockage indisponible */ }
   }
-  if (window.parent === window.top && (loc.origin === 'http://127.0.0.1:8780' || loc.origin === 'http://127.0.0.1:8188' || (loc.protocol === 'file:' && /\/kaneclip\/app\//i.test(decodeURIComponent(loc.pathname).replace(/\\/g, '/'))))) {
+  if (window.parent === window.top && (loc.origin === 'http://127.0.0.1:8780' || loc.origin === 'http://127.0.0.1:8188' || (loc.protocol === 'file:' && /\/kaneclip\/app\//i.test(decodedPath)))) {
     const install = () => ipcRenderer.invoke('suite-bridge').then(code => webFrame.executeJavaScript(code)).catch(err => console.warn('Pont Kanevas : ' + err.message));
     if (document.readyState === 'loading') window.addEventListener('DOMContentLoaded', install, { once: true }); else install();
   }
 } else exposeKanevas();
+
+function exposeLoraStudio() {
+  const inv = ch => (...a) => ipcRenderer.invoke('ls:' + ch, ...a);
+  window.addEventListener('DOMContentLoaded', () => document.documentElement.classList.add('in-kanevas'));
+  ipcRenderer.send('ls:hello');
+  contextBridge.exposeInMainWorld('ksNative', {
+    platform: process.platform,
+    setTitleBar: () => {},
+    setProgress: (value, mode) => ipcRenderer.send('ls:set-progress', value, mode),
+    setCloseGuard: text => ipcRenderer.send('ls:set-close-guard', text),
+    pathForFile: f => { try { return webUtils.getPathForFile(f); } catch { return null; } },
+    loraCall: inv('lora-call'),
+    loraThumb: inv('lora-thumb'),
+    loraShutdown: inv('lora-shutdown'),
+    pickImagePaths: inv('pick-image-paths'),
+    pickFolder: inv('pick-folder'),
+    openFolder: inv('open-folder'),
+    mergeList: inv('merge-list'),
+    mergeInspect: inv('merge-inspect'),
+    mergeRun: inv('merge-run'),
+    mergeCancel: inv('merge-cancel'),
+    onMergeProgress: fn => { const h = (_e, m) => fn(m); ipcRenderer.on('ls:merge-progress', h); return () => ipcRenderer.removeListener('ls:merge-progress', h); },
+    forgeAlive: inv('forge-alive'),
+    forgeProgress: inv('forge-progress'),
+    forgeUnload: inv('forge-unload'),
+    forgeMemory: inv('forge-memory'),
+    forgeRefreshLoras: inv('forge-refresh-loras'),
+    forgeRefreshCheckpoints: inv('forge-refresh-checkpoints'),
+    sendToKaneApp: what => {
+      window.parent.postMessage({ kv: 'ls-send-to-kaneapp', ...(what || {}) }, '*');
+      return Promise.resolve({ ok: true });
+    },
+    gpuStats: inv('gpu-stats'),
+    onGpuStats: fn => { const h = (_e, s) => fn(s); ipcRenderer.on('ls:gpu-stats', h); return () => ipcRenderer.removeListener('ls:gpu-stats', h); },
+    appVersion: inv('app-version'),
+    updateCheck: () => Promise.resolve({ ok: true }),
+    updateDownload: () => Promise.resolve({ ok: true }),
+    updateInstall: () => {},
+    onUpdateStatus: () => {},
+  });
+}
 
 function exposeKaneClip() {
   const inv = ch => (...a) => ipcRenderer.invoke('kc:' + ch, ...a);
@@ -168,6 +211,9 @@ contextBridge.exposeInMainWorld('ksNative', {
   kcOpen: files => ipcRenderer.invoke('kc-open', files),
   kcUrl: () => ipcRenderer.invoke('kc-url'),
   kcStop: () => ipcRenderer.invoke('kc-stop'),
+  lsUrl: () => ipcRenderer.invoke('ls-url'),
+  lsStop: () => ipcRenderer.invoke('ls-stop'),
+  lsCloseGuard: () => ipcRenderer.invoke('ls-close-guard'),
   suiteCall: (op, args) => ipcRenderer.invoke('suite-call', op, args),
   suitePick: () => ipcRenderer.invoke('suite-pick'),
   suitePickFolder: () => ipcRenderer.invoke('suite-pick-folder'),
@@ -178,6 +224,7 @@ contextBridge.exposeInMainWorld('ksNative', {
   animationScene: dossier => ipcRenderer.invoke('animation-scene', dossier),
   animationWriteDocument: (dossier, data) => ipcRenderer.invoke('animation-write-document', dossier, data),
   animationGPUState: () => ipcRenderer.invoke('animation-gpu-state'),
+  animationGpuRelease: () => ipcRenderer.invoke('animation-gpu-release'),
   onAnimationGPU: fn => ipcRenderer.on('animation-gpu', (_e, state) => fn(state)),
   runtimeMigrationState: () => ipcRenderer.invoke('runtime-migration-state'),
   runtimeMigrationRun: action => ipcRenderer.invoke('runtime-migration-run', action),

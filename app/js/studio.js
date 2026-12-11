@@ -1054,6 +1054,8 @@
     const sort = h('select.fx-sel.fx-sort', ...[['forge', 'Défaut de Forge'], ['new', 'Plus récentes d’abord'], ['old', 'Plus anciennes d’abord'], ['name', 'Nom (A→Z)']].map(([v, l]) => h('option', { value: v, text: l })));
     sort.value = L.sort;
     const refresh = ebtn('🔄', 'Relire la liste des LoRA', async () => { await N.forgeRefreshLoras(url()); await loadCat(); });
+    const openLs = tbtn('Lora Studio', () => C.loraStudio('train'), '.sm');
+    openLs.title = 'Ouvrir l’espace Entraînement LoRA & Merge dans KaneApp';
     const folders = [...new Set(cat.loras.map(l => l.rel).filter(Boolean))].sort((a, b) => a.localeCompare(b));
     const chips = h('div.fx-folders');
     const grid = h('div.fx-cards');
@@ -1081,7 +1083,7 @@
     q.addEventListener('input', () => { L.q = q.value; save(); fill(); });
     sort.addEventListener('change', () => { L.sort = sort.value; save(); fill(); });
     fill();
-    return h('div.fx-panel', h('div.fx-lorabar', q, sort, refresh), chips, grid,
+    return h('div.fx-panel', h('div.fx-lorabar', q, sort, refresh, openLs), chips, grid,
       h('div.fx-info', { text: 'Clic sur une carte : ajoute <lora:nom:poids préféré> et son activation text (recliquez pour l\'enlever). 🛠️ : modifier la fiche. Dans l\'invite, Ctrl+↑ / Ctrl+↓ change le poids.' }));
   }
   // Fiche d'un LoRA : les mêmes champs que « Edit user metadata » de Forge, écrits dans le même <lora>.json
@@ -2368,8 +2370,16 @@
   // Infos de génération et LoRA : ce sont maintenant des onglets du Studio
   G.applyInfo = async t => { applyInfoTo('t2i', t); FX.tab = 'txt2img'; save(); await C.toggleStudio(true); render(); };
   C.pngInfo = async () => { const d = D(); if (d) OUT.png = { canvas: d.composite(), name: d.name, text: d.genInfo || '', chunks: d.genInfo ? { parameters: d.genInfo } : {} }; FX.tab = 'pnginfo'; save(); await C.toggleStudio(true); render(); };
-  // l'entraînement et le Merge sont dans Lora Studio (1.34)
-  C.loraStudio = async () => { const r = await N.openLoraStudio(); if (!r.ok) KS.toast(r.error, 'info', 6000); };
+  // l'entraînement LoRA et le Merge vivent dans l'espace intégré Lora Studio de KaneApp
+  C.loraStudio = async (tab) => {
+    if (KS.ws && KS.ws.definitions && KS.ws.definitions.lora) {
+      KS.ws.go('lora');
+      if (tab) KS.ws.request('lora', 'tab', { tab }).catch(() => {});
+      return;
+    }
+    const r = await N.openLoraStudio();
+    if (!r.ok) KS.toast(r.error, 'info', 6000);
+  };
   // nom du projet que Lora Studio entraîne, sinon '' (les générations attendent sa fin) ; relu au plus toutes les 10 s
   let trainSeen = { at: 0, name: '' };
   KS.trainingRunning = async () => {

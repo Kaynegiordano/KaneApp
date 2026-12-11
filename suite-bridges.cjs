@@ -4,6 +4,7 @@ module.exports = function installSuiteBridge(kind) {
   window.__kanevasSuite = true;
   const send = data => window.parent.postMessage({ kv: 'suite-event', kind, ...data }, '*');
   let comfy = null, last = '', running = false;
+  const isLive2D = () => kind === 'animation' && (!!document.getElementById('studioUI') || !!window.__kaneLive2D);
   if (kind === 'animation') {
     const fetchOriginal = window.fetch.bind(window), pending = new Map();
     window.addEventListener('message', e => {
@@ -13,10 +14,12 @@ module.exports = function installSuiteBridge(kind) {
     });
     const request = (op, args, delay = 120000) => new Promise(resolve => {
       const id = crypto.randomUUID();
-      const timer = setTimeout(() => { pending.delete(id); resolve({ok:false,error:'Animation Wallpaper Engine ne répond pas. Réessayez.'}); }, delay);
+      const timer = setTimeout(() => { pending.delete(id); resolve({ok:false,error:'Animation Live2D ne répond pas. Réessayez.'}); }, delay);
       pending.set(id, {resolve,timer});
       window.parent.postMessage({kv:'suite-native-request',op,id,...args}, '*');
     });
+    // Ouverture de calques.psd dans KaneApp Retouche depuis Animation Live2D
+    window.__kaneOpenDocument = dossier => request('animation-open-document', { dossier });
     // Animation 4.0 : « ✂ Découper en calques » se fait dans Retouche (silhouette BiRefNet, calques à masques modifiables)
     window.kaneDecoupeRetouche = dossier => request('animation-cut-project', { dossier }, 1800000);
     // Le prompt() de la page autonome n'est pas pris en charge dans Electron.
@@ -90,6 +93,16 @@ module.exports = function installSuiteBridge(kind) {
     }
     window.fetch = async (input, init) => {
       const url = new URL(typeof input === 'string' || input instanceof URL ? input : input.url, location.href);
+      // Mode unifié Live2D Studio : libérer la VRAM du Studio IA avant les traitements GPU lourds
+      if (isLive2D() && url.origin === location.origin && (init?.method || input.method || 'GET').toUpperCase() === 'POST') {
+        if (/^\/api\/(upload|inpaint\/forge|export-puppet-scene|layers\/(detach|preview)|hair\/auto|bg-flow\/auto|bones\/auto|rig)$/.test(url.pathname)) {
+          const rel = await request('animation-gpu-release', {}, 65000);
+          if (!rel.ok) {
+            return new Response(JSON.stringify({ error: rel.error || 'Studio IA occupé' }), { status: 409, headers: { 'Content-Type': 'application/json' } });
+          }
+        }
+        return fetchOriginal(input, init);
+      }
       const document_ = /^\/p\/([^/]+)\/ouvrirdocument$/.exec(url.pathname);
       if (url.origin === location.origin && document_) {                 // calques.psd s'ouvre dans Retouche, pas dans l'application du système
         const response = await request('animation-open-document', { dossier: decodeURIComponent(document_[1]) });
@@ -132,6 +145,10 @@ module.exports = function installSuiteBridge(kind) {
     const root = document.documentElement;
     for (const [key, value] of Object.entries(p.colors || {})) if (/^--[\w-]+$/.test(key) && typeof value === 'string') root.style.setProperty(key, value);
     if (kind === 'animation') {
+      if (isLive2D()) {
+        if (p.colors?.['--accent']) root.style.setProperty('--accent-gold', p.colors['--accent']);
+        return;
+      }
       const map = { '--fond': '--bg', '--panneau': '--panel', '--bord': '--border', '--texte': '--text', '--pale': '--text-2', '--champ': '--field' };
       for (const [key, value] of Object.entries(map)) root.style.setProperty(key, p.colors?.[value] || '');
       let style = document.getElementById('kanevas-suite-style');
@@ -163,20 +180,35 @@ module.exports = function installSuiteBridge(kind) {
       let value = null;
       if (m.op === 'theme') theme(m);
       else if (kind === 'animation') {
-        if (document.getElementById('sauve') && window.PRET !== true) {
+        if (isLive2D()) {
           const until = Date.now() + 15000;
-          while (window.PRET !== true && Date.now() < until) await new Promise(r => setTimeout(r, 100));
-          if (window.PRET !== true) throw new Error('L’atelier Animation Wallpaper Engine initialise son projet. Réessayez dans un instant.');
+          while ((!window.__kaneLive2D || !window.__kaneLive2D.ready) && Date.now() < until) await new Promise(r => setTimeout(r, 100));
+          if (m.op === 'flush') value = { ok: true };
+          else if (m.op === 'open') {
+            if (!window.__kaneLive2DHost) throw new Error('Animation Live2D pas encore prêt');
+            await window.__kaneLive2DHost.openDossier(m.dossier);
+          } else if (m.op === 'export') window.__kaneLive2D?.openExport?.();
+          else if (m.op === 'video') window.__kaneLive2D?.openVideo?.();
+          else if (m.op === 'state') {
+            const r = window.__kaneLive2D?.getRig?.() || {};
+            value = { dossier: window.__kaneActiveDossier || null, width: r.width || 0, height: r.height || 0 };
+          } else throw new Error('Commande Animation inconnue');
+        } else {
+          if (document.getElementById('sauve') && window.PRET !== true) {
+            const until = Date.now() + 15000;
+            while (window.PRET !== true && Date.now() < until) await new Promise(r => setTimeout(r, 100));
+            if (window.PRET !== true) throw new Error('L’atelier Animation Wallpaper Engine initialise son projet. Réessayez dans un instant.');
+          }
+          if (m.op === 'flush') await flushAnimation();
+          else if (m.op === 'open') {
+            await flushAnimation();
+            if (typeof ouvre !== 'function') throw new Error('Atelier Animation Wallpaper Engine pas encore prêt');
+            await chargeProjets(); await ouvre(m.dossier);
+            if (typeof galerie === 'function') galerie(false);
+          } else if (m.op === 'export') document.getElementById('videoBtn')?.click();
+          else if (m.op === 'state') value = { dossier: typeof P === 'undefined' ? null : P, width: typeof IW === 'undefined' ? 0 : IW, height: typeof IH === 'undefined' ? 0 : IH };
+          else throw new Error('Commande Animation inconnue');
         }
-        if (m.op === 'flush') await flushAnimation();
-        else if (m.op === 'open') {
-          await flushAnimation();
-          if (typeof ouvre !== 'function') throw new Error('Atelier Animation Wallpaper Engine pas encore prêt');
-          await chargeProjets(); await ouvre(m.dossier);
-          if (typeof galerie === 'function') galerie(false);
-        } else if (m.op === 'export') document.getElementById('videoBtn')?.click();
-        else if (m.op === 'state') value = { dossier: typeof P === 'undefined' ? null : P, width: typeof IW === 'undefined' ? 0 : IW, height: typeof IH === 'undefined' ? 0 : IH };
-        else throw new Error('Commande Animation inconnue');
       } else {
         if (!comfy) comfy = (await import('/scripts/app.js')).app;
         if (!comfy?.graph) throw new Error('ComfyUI initialise son graphe. Réessayez dans un instant.');
@@ -220,13 +252,24 @@ module.exports = function installSuiteBridge(kind) {
       window.parent.postMessage({ kv: 'suite-response', id: m.id, value }, '*');
     } catch (err) { window.parent.postMessage({ kv: 'suite-response', id: m.id, error: err.message }, '*'); }
   });
-  if (kind === 'animation') setInterval(() => {
+  if (kind === 'animation') setInterval(async () => {
+    if (isLive2D()) {
+      try {
+        const st = await (await fetch('/api/status')).json();
+        const dossier = window.__kaneActiveDossier || st.dossier || null;
+        const status = st.step || 'Prêt';
+        const busy = !!st.running;
+        const next = dossier + '|' + status + '|' + busy;
+        if (next !== last) { last = next; send({ dossier, status, busy, completed: running && !busy }); running = busy; }
+      } catch { /* ignoré */ }
+      return;
+    }
     const dossier = typeof P === 'undefined' ? null : P;
     const status = document.getElementById('statut')?.textContent || '';
     const busy = !!document.getElementById('animer')?.disabled;
     const next = dossier + '|' + status + '|' + busy;
     if (next !== last) { last = next; send({ dossier, status, busy, completed: running && !busy }); running = busy; }
-  }, 1200);
+  }, 1400);
   else setInterval(async () => {
     try {
       const response = await fetch('/queue'); if (!response.ok) return;

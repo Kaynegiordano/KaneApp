@@ -29,6 +29,7 @@ if (process.platform === 'win32') app.setAppUserModelId('com.kane.kanevas');
 
 // Espace « Vidéo » (KaneClip intégré) : son protocole média doit être déclaré avant que l'application soit prête
 const kcHost = require('./kaneclip-host.cjs');
+const lsHost = require('./lorastudio-host.cjs');
 kcHost.registerScheme();
 
 let win = null;
@@ -83,6 +84,11 @@ if (!app.requestSingleInstanceLock()) {
         return list;
       },
       environment: id => managedRuntime.environment(id),
+    });
+    lsHost.setup(() => win, {
+      managedRuntime,
+      outputPaths,
+      engine: { url: () => engine.url },
     });
     require('./suite-host.cjs')(() => win);
     services = require('./services.cjs')({
