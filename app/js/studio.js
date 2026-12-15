@@ -29,7 +29,7 @@
     noom: { unet: false, vae: false }, script: 'None', scriptArgs: {}, open: {},
   });
   const DEF = {
-    v: 1, tab: 'txt2img', i2iMode: 'img2img', scale: 'anima', translate: true, saveImages: true, livePreview: true, previewMode: 'net', seeded: false, presetName: '', promptHistory: [],
+    v: 1, tab: 'txt2img', i2iMode: 'img2img', scale: 'anima', translate: false, translateOptIn: 1, saveImages: true, livePreview: true, previewMode: 'net', seeded: false, presetName: '', promptHistory: [],
     negOpen: false, infoOpen: false, drawer: null, loupe: true,
     lora: { q: '', sort: 'new' },
     painter: { size: 40, color: '#ff7a30', erase: false },
@@ -67,6 +67,8 @@
   // Migration vers la force modérée du nouveau remplissage.
   if (!KS.prefs.fx?.editor?.fillVersion) FX.editor.strength = 0.5;
   FX.editor.strength = U.clamp(+FX.editor.strength || 0.5, 0.4, 0.6);
+  // Désactive la traduction automatique par défaut (envoi fidèle des prompts anglais et triggers LoRA ; réactivable dans Réglages)
+  if (!KS.prefs.fx?.translateOptIn) { FX.translate = false; FX.translateOptIn = 1; }
   for (const k of ['t2i', 'i2i']) { FX[k].seed = -1; FX[k].subseed = -1; }
   KS.prefs.fx = FX;
   const save = U.debounce(() => { KS.prefs.fx = FX; KS.prefs.save(); }, 400);
@@ -615,8 +617,13 @@
   }
   function trNote(c) {
     if (!c.trNote) return;
-    const fr = FX.translate !== false && G.looksFrench(FX[c.k].prompt);
-    c.trNote.textContent = fr ? 'Invite en français : traduite en anglais sur votre PC avant l\'envoi à Forge (les balises <lora:…> restent telles quelles).' : '';
+    const fr = FX.translate === true && G.looksFrench(FX[c.k].prompt);
+    c.trNote.replaceChildren();
+    if (!fr) return;
+    c.trNote.append(
+      'Invite en français : traduite en anglais avant l’envoi à Forge. ',
+      h('button.fx-link', { type: 'button', text: 'Désactiver la traduction', onclick: () => { FX.translate = false; save(); trNote(CTX.t2i); trNote(CTX.i2i); } })
+    );
   }
   /* ---------------------------------------------------------------- outils d'invite (module studio/prompt-tools.js) */
   const { editWeight, findBar, cleanPrompts, SURPRISE_TIP, surprisePrompt, rememberPrompt, historyDialog } = KS.studioPromptTools({
@@ -1905,7 +1912,7 @@
   const skip = () => { if (BUSY) N.forgeSkip(url()); };
   let warnedFr = false;
   async function english(t, required = false) {
-    if (!t || FX.translate === false || !G.looksFrench(t)) return t;
+    if (!t || FX.translate !== true || !G.looksFrench(t)) return t;
     const tags = [];
     const body = t.replace(/<[^>]+>/g, m => { tags.push(m); return ' '; }).replace(/\s{2,}/g, ' ').trim();
     const en = await G.toEnglish(body, true);
@@ -2215,7 +2222,7 @@
         E ? h('div.fx-outbtns', tbtn('Démarrer', () => E.ensure().then(ok => ok && loadCat()), '.primary'), tbtn('Arrêter', () => E.stop(true)), tbtn('Journal…', () => E.showLog && E.showLog()), tbtn('Profil…', () => E.pickProfile && E.pickProfile()), tbtn('Configurer le moteur…', () => KS.dialogs.enginePrefs())) : null,
         check('Démarrer le moteur automatiquement quand il le faut', { v: KS.prefs.engineAuto !== false }, 'v', '', v => { KS.prefs.engineAuto = v; KS.prefs.save(); })),
       pane('Génération',
-        check('Traduire en anglais les invites écrites en français (modèle local Opus-MT)', FX, 'translate', 'Forge et anima ne comprennent que l\'anglais'),
+        check('Traduire en anglais les invites écrites en français (modèle local Opus-MT)', FX, 'translate', 'Désactivé par défaut pour envoyer vos invites anglaises et mots d’activation de LoRA tels quels à Forge', () => { trNote(CTX.t2i); trNote(CTX.i2i); }),
         check('Enregistrer les images comme Forge (dossiers output\\txt2img-images, img2img-images…)', FX, 'saveImages', 'Avec leurs paramètres (PNG Info), comme l\'interface de Forge'),
         select('Aperçu en direct pendant la génération', [['net', 'Net : décodé par le VAE, même taille que le résultat'], ['fast', 'Rapide : petite image approximative'], ['off', 'Désactivé']],
           { get v() { return FX.livePreview === false ? 'off' : FX.previewMode === 'fast' ? 'fast' : 'net'; }, set v(x) { FX.livePreview = x !== 'off'; FX.previewMode = x === 'fast' ? 'fast' : 'net'; save(); } }, 'v',

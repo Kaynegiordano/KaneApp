@@ -86,9 +86,23 @@
   G.saveSettings = o => { const s = { ...G.settings(), ...o, v: 2 }; delete s.prompt; KS.prefs.genAI = s; KS.prefs.save(); };
 
   /* ---------------------------------------------------------------- invite : traduction et réglages du modèle */
-  // Les modèles d'image ne comprennent que l'anglais : en français, anima dessine une fille au hasard.
-  const FR = /[àâäçéèêëîïôöûùüÿœæ]|\b(le|la|les|un|une|des|du|de|d'|l'|sur|dans|avec|et|au|aux|sous|pour|qui|petite?s?|grande?s?|rouges?|bleue?s?|verte?s?|noire?s?|blanche?s?|ciel|arbres?|chat|chien|fleurs?|montagnes?|mer|eau|maison|voiture|oiseaux?|poissons?|nuages?|soleil|lune|herbe|bois|pierre|rocher)\b/i;
-  G.looksFrench = t => FR.test(t || '');
+  // Les modèles d'image ne comprennent que l'anglais : détection prudente pour ne jamais corrompre une invite anglaise
+  // (ex. « grand cathedral », « petite », « noir » ou mots d'activation de LoRA).
+  const FR_ACCENT = /[àâäçéèêëîïôöûùüÿœæ]/gi;
+  const FR_WORDS = /\b(les|une|des|dans|avec|pour|sous|sans|très|femme|homme|fille|garçon|cheveux|yeux|robe|ciel|arbres?|chien|fleurs?|montagnes?|rivière|eau|maison|voiture|oiseaux?|poissons?|nuages?|soleil|lune|herbe|bois|pierre|rocher|debout|assis|assise|regarde|sourit|porte|tenant|derrière|devant|dessus|dessous|rouges?|bleues?|vertes?|noires?|blanches?|petits?|petites?|grandes?)\b/gi;
+  const EN_WORDS = /\b(the|with|and|her|his|she|he|wearing|standing|sitting|looking|holding|across|through|slightly|above|below|behind|front|view|hair|eyes|dress|girl|woman|boy|man|masterpiece|best|quality|sunlit|golden|stone|steps|stairs|black|white|red|blue|green|silver|dark|light|soft|warm|shot|body|portrait|face|hands|skin|cloak|skirt|shirt|shoes|boots|background|forest|city|street|sky|clouds|water|night|sunset|sunlight|shadows|detailed|cathedral|braid|sandals|delicate|bare|wide|adult|mature|female|male|solo)\b/gi;
+  G.looksFrench = t => {
+    const clean = String(t || '')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\b\S*[_\d]\S*\b/g, ' ');
+    const frAcc = (clean.match(FR_ACCENT) || []).length;
+    const frW = (clean.match(FR_WORDS) || []).length;
+    const enW = (clean.match(EN_WORDS) || []).length;
+    const frScore = frAcc + frW;
+    if (frScore === 0) return false;
+    if (enW >= 2) return frScore >= enW + 2;
+    return frScore >= 1 && frScore > enW;
+  };
   // « ajoute un bateau » : le verbe d'ordre n'est pas une description, on le retire
   const stripCmd = t => t.replace(/^\s*(ajoute[rz]?|rajoute[rz]?|mets|mettre|place[rz]?|dessine[rz]?|g[ée]n[èe]re[rz]?|cr[ée]e[rz]?|fais|faire|ins[èe]re[rz]?|add|draw|put|generate|create|make)\s+(moi\s+|me\s+)?/i, '');
   let mtOk = false;

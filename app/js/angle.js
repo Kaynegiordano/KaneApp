@@ -411,7 +411,7 @@
     try {
       const src = parseInfo(S.info);
       let basePrompt = (P.prompt || '').trim();
-      if (basePrompt && G.looksFrench(basePrompt)) {
+      if (basePrompt && KS.prefs.fx?.translate === true && G.looksFrench(basePrompt)) {
         const en = await G.toEnglish(basePrompt);
         if (en) basePrompt = en;
       }
@@ -499,7 +499,7 @@
       const W = v.color.width, H = v.color.height, B = { x: 0, y: 0, w: W, h: H };
       const src = parseInfo(S.info);
       let pos = prompt;
-      if (G.looksFrench(pos)) { const en = await G.toEnglish(pos); if (en) pos = en; }
+      if (KS.prefs.fx?.translate === true && G.looksFrench(pos)) { const en = await G.toEnglish(pos); if (en) pos = en; }
       const st = { ...G.settings(), prompt: pos, negative: (P.negative || '').trim(), sampler: P.sampler, scheduler: P.scheduler, steps: U.clamp(Math.round(+P.steps) || 22, 1, 150),
         cfg: src.cfg || G.settings().cfg, extra: { distilled_cfg_scale: src.shift || +G.settings().shift || 3 },
         strength: P.strength, count: P.count, maskBlur: 4, fill: 1, megapixels: U.clamp(W * H / 1048576, 0.6, 2.2) };

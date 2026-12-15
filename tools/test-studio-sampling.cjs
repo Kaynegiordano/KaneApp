@@ -140,6 +140,12 @@ async function scenario() {
   seed2Inp.value = '0'; seed2Inp.dispatchEvent(new Event('change'));
   assert(st.kdraw.seed2 === 0, 'KaneDraw conserve la graine 0 sans la remplacer par -1');
 
+  // 7. Traduction automatique désactivée par défaut + zéro faux positif sur les invites anglaises et triggers LoRA
+  assert(KS.prefs.fx.translate === false, 'La traduction automatique est désactivée par défaut');
+  const enWithGrand = 'masterpiece, best quality, newest, year 2026, 1girl, solo, reclining across broad sunlit golden stone steps of a grand cathedral staircase <lora:ins_3v1l2027:0.3> ins_3v1l2027';
+  assert(KS.gen.looksFrench(enWithGrand) === false, 'Une invite anglaise contenant « grand » et des triggers LoRA n’est jamais détectée comme française');
+  assert(KS.gen.looksFrench('une petite maison dans la forêt avec des fleurs') === true, 'Une vraie invite française reste détectée si l’utilisateur réactive la traduction');
+
   return results;
 }
 
