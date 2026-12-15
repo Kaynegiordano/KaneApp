@@ -149,6 +149,7 @@
     film: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14M17 5v14M3 10h4M3 14h4M17 10h4M17 14h4"/>',
     timeline: '<rect x="3" y="5" width="14" height="3.5" rx="1"/><rect x="7" y="10.25" width="14" height="3.5" rx="1"/><rect x="3" y="15.5" width="11" height="3.5" rx="1"/>',
     motion: '<circle cx="15" cy="12" r="5.5"/><path d="M4 9h4M3 12h5M4 15h4"/>',
+    pose: '<circle cx="12" cy="4.5" r="2.2"/><path d="M12 7v6M7 9.5l5 1.5 5-2.5M12 13l-3.5 7M12 13l3.5 7"/>',
     dot: '<circle cx="12" cy="12" r="3" fill="currentColor"/>',
     shield: '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/>',
     star: '<path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/>',

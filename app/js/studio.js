@@ -25,6 +25,7 @@
     prompt: '', negative_prompt: '', styles: [], sampler_name: 'SEEDS 3', scheduler: 'Beta57', steps: 22, width: 1024, height: 1024, n_iter: 1, batch_size: 1,
     cfg_scale: 4, distilled_cfg_scale: 3, seed: -1, seedExtra: false, subseed: -1, subseed_strength: 0, seed_resize_from_w: 0, seed_resize_from_h: 0,
     kd: { enabled: false, skip: false, parts: ['vetements', 'poitrine', 'cheveux', 'mains', 'visage', 'yeux'], forces: {}, keep: 0.8, resolution: 1024, detail: 0, upscale: 1, showZones: true, tries: 2, repair: true, grain: 0.5, glow: true, age: true, autotag: true, soft: true, wd: true, small: true, redraw: true },
+    kctrl: KS.studioPose ? KS.studioPose.defaults() : { enabled: false },
     noom: { unet: false, vae: false }, script: 'None', scriptArgs: {}, open: {},
   });
   const DEF = {
@@ -147,6 +148,7 @@
 
   /* ---------------------------------------------------------------- petits composants façon Forge (module studio/ui.js) */
   const { field, row2, row3, ebtn, tbtn, ibtn, sect, slider, select, radio, check, text, tabs, acc, md, tokens } = KS.studioUi({ save, onToggleAcc: () => renderParams() });
+  KS.studioPose && KS.studioPose.init({ FX, save, getCat: () => cat, reloadCat: loadCat, url, ensureCat, onChanged: () => { renderPills(CTX.t2i); renderPills(CTX.i2i); }, getDoc: D, getSelected: () => selItem('t2i') || selItem('i2i') });
 
   /* ---------------------------------------------------------------- formats (puces FORMAT du thème Modern UI) */
   const SCALES = {
@@ -572,6 +574,7 @@
         h('div.fx-pop-row', tbtn('Parcourir tous les LoRA', () => { closePop(); st.open._sub = 'lora'; save(); toggleDrawer(true); renderCtx(c); }, '.primary.sm'),
           h('span.fx-info', { text: 'Ctrl+↑ / Ctrl+↓ dans l’invite : poids' }))]) }),
       cat && cat.kdInfo ? pill('kd', 'Kane Detailer', { icon: 'sparkles', on: !!st.kd.enabled, title: 'Clic : activer ou couper Kane Detailer (ses réglages sont dans le tiroir)', onClick: () => { st.kd.enabled = !st.kd.enabled; save(); renderParams(); } }) : null,
+      KS.studioPose && (c.k === 't2i' || c.k === 'i2i') ? pill('pose', KS.studioPose.pillLabel(c.k), { icon: 'pose', on: KS.studioPose.isActive(c.k), title: 'Kane Control — importer une image de pose, éditer le squelette 133 pts et guider ANIMA', onClick: () => KS.studioPose.open(c.k) }) : null,
       c.k === 't2i' ? pill('hires', 'Hires fix', { icon: 'maximize', on: !!st.enable_hr, title: 'Clic : activer ou couper le hires fix (ses réglages sont dans le tiroir)', onClick: () => { st.enable_hr = !st.enable_hr; save(); renderParams(); } }) : null,
       pill('neg', words ? 'Négatif · ' + words : 'Négatif', { icon: FX.negOpen ? 'chevron-down' : 'chevron-right', on: !!FX.negOpen, title: 'Afficher ou replier l’invite négative', onClick: () => { FX.negOpen = !FX.negOpen; save(); renderPills(c); c.negSync && c.negSync(); if (FX.negOpen && c.negTa) c.negTa.focus(); } }),
       (cat && cat.styles && cat.styles.length) || st.styles.length ? stylesPicker(c.k) : null,
@@ -1762,6 +1765,7 @@
         { label: 'Voir les zones (Kane Detailer)', icon: 'grid', action: () => detectItem(key, it) },
         it.kdZones ? { label: 'Zones repeintes (Kane Detailer)', icon: 'eye', action: () => showZones(it, key) } : null,
         { label: 'Peindre une zone (Kane Detailer)…', icon: 'brush', action: () => kdPaintZone(key, it) },
+        KS.studioPose ? { label: 'Copier la pose (Kane Control)…', icon: 'pose', action: () => { FX.tab = 'txt2img'; save(); render(); KS.studioPose.importCanvas(it.canvas, it.name || 'Image Studio', 't2i'); } } : null,
         it.before ? { label: it.from === 'Kane Detailer' ? 'Avant / après' : 'Comparer à l’original', icon: 'compare', action: () => compareBefore(it) } : null,
         key === 't2i' && it.info ? { label: 'Refaire avec un autre modèle…', icon: 'compare', action: () => remakeWithModel(it) } : null].filter(Boolean) });
       const area = main.querySelector('.iv-viewport');
@@ -1932,6 +1936,7 @@
       });
     }
     if (st.kd.enabled && st.kd.parts.length && cat && cat.kdInfo) p.alwayson_scripts['Kane Detailer'] = { args: [{ enabled: true, parts: st.kd.parts, forces: { ...st.kd.forces }, skip: k === 'i2i' && !!st.kd.skip, keep: +st.kd.keep, resolution: +st.kd.resolution, detail: +st.kd.detail || 0, upscale: +st.kd.upscale || 1, tries: +st.kd.tries || 1, repair: !!st.kd.repair, grain: +st.kd.grain || 0, glow: !!st.kd.glow, age: !!st.kd.age, autotag: st.kd.autotag !== false, soft: st.kd.soft !== false, wd: st.kd.wd !== false, small: st.kd.small !== false, redraw: st.kd.redraw !== false }] };
+    if (KS.studioPose) { const kc = KS.studioPose.payload(k, st); if (kc) Object.assign(p.alwayson_scripts, kc); }
     if (k === 't2i' && st.sampler_name === 'KaneDraw' && cat && cat.kdrawInfo) {
       const s = st.kdraw;
       p.alwayson_scripts.KaneDraw = { args: [{ spots: +s.spots, masses: +s.masses, guidance: +s.guidance, faces: !!s.faces, seed2: +s.seed2, fusion: +s.fusion,

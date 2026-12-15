@@ -506,6 +506,20 @@ ipcMain.handle('forge-kmd-prompts', forgeHandler(async (base, payload, png) => {
   const r = await forgeCall(base, '/kane-multidiffusion/v1/prompts', { ...payload, image: b64(png) }, 120000);
   return { ...r, preview: r.preview ? unb64(r.preview) : null };
 }));
+// Kane Control (extension du moteur du Studio) : extraction de squelette 133 pts, rendu, modèles ANIMA LLLite / Control-LoRA
+ipcMain.handle('forge-kctrl-info', forgeHandler(async base => ({ info: await forgeCall(base, '/kane-control/v1/info', null, 6000) })));
+ipcMain.handle('forge-kctrl-extract', forgeHandler(async (base, payload, png) => {
+  const r = await forgeCall(base, '/kane-control/v1/extract', { ...(payload || {}), image: b64(png) }, 60000);
+  return { pose: r.pose, tags: r.tags || [], preview: r.preview ? unb64(r.preview) : null, timeMs: r.time_ms || 0 };
+}));
+ipcMain.handle('forge-kctrl-render', forgeHandler(async (base, payload) => {
+  const r = await forgeCall(base, '/kane-control/v1/render', payload, 20000);
+  return { image: r.image ? unb64(r.image) : null, width: r.width, height: r.height };
+}));
+ipcMain.handle('forge-kctrl-download', forgeHandler(async (base, id) => {
+  const r = id ? await forgeCall(base, '/kane-control/v1/download', { id }, 30000) : await forgeCall(base, '/kane-control/v1/download', null, 6000);
+  return { download: r };
+}));
 ipcMain.handle('forge-upscale', forgeHandler(async (base, payload, png) => {
   const r = await forgeCall(base, '/sdapi/v1/extra-single-image', { ...payload, image: b64(png) });
   if (!r || !r.image) throw new Error('Forge n\'a renvoyé aucune image');
@@ -573,6 +587,8 @@ const catalogHandler = forgeHandler(async base => {
   try { kdrawInfo = await forgeCall(base, '/kane-draw/v1/info', null, 8000); } catch { /* extension absente */ }
   let kmdInfo = null;  // Kane MultiDiffusion : image vers image par tuiles (agrandir avec du détail)
   try { kmdInfo = await forgeCall(base, '/kane-multidiffusion/v1/info', null, 8000); } catch { /* extension absente */ }
+  let kctrlInfo = null; // Kane Control : contrôle de pose natif ANIMA (squelette 133 pts + LLLite / Control-LoRA)
+  try { kctrlInfo = await forgeCall(base, '/kane-control/v1/info', null, 8000); } catch { /* extension absente */ }
   let upscalers = [];
   try { upscalers = ((await forgeCall(base, '/sdapi/v1/upscalers', null, 8000)) || []).map(u => u.name).filter(n => n && n !== 'None'); } catch { /* rien */ }
   const thumb = file => {
@@ -611,7 +627,7 @@ const catalogHandler = forgeHandler(async base => {
   const visibleSamplers = allSamplers.filter(x => !hiddenSamplers.has(x.name.toLowerCase()));
   const schedulerMeta = (schedulers || []).filter(x => x && (x.label || x.name)).map(x => ({ name: x.name || x.label, label: x.label || x.name, aliases: Array.isArray(x.aliases) ? x.aliases : [] }));
   return {
-    kdInfo, kdrawInfo, kmdInfo, upscalers, dirs,
+    kdInfo, kdrawInfo, kmdInfo, kctrlInfo, upscalers, dirs,
     models: (models || []).map(m => ({ title: m.title, name: m.model_name, file: m.filename, preview: thumb(m.filename) })),
     styles: (styles || []).map(x => ({ name: x.name, prompt: x.prompt || '', negative: x.negative_prompt || '' })),
     scripts, latent: (latent || []).map(x => x.name).filter(Boolean), defaults,
