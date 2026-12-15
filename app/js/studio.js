@@ -664,7 +664,15 @@
       if (KS.animationBusy && !BUSY && !PREPARING) {
         g.replaceChildren(h('button.fx-generate', { text: 'Moteur utilisé par Animation Wallpaper Engine', disabled: true })); continue;
       }
-      if (BUSY || PREPARING || detailing) {
+      if (LOOP && c !== EDIT) {
+        // Génération en série : Interrompre arrête tout de suite, l'autre bouton laisse finir l'image en cours
+        const stopping = (BUSY && BUSY.stopping) || (PREPARING && PREPARING.canceled);
+        const n = LOOP.done + 1, count = LOOP.total ? `${n} / ${LOOP.total}` : `n° ${n} · ∞`;
+        const i = h('button.fx-interrupt', { text: stopping ? 'Interruption…' : 'Interrompre', title: 'Interrompre l’image en cours et arrêter la série (Échap)', disabled: !!stopping }); i.addEventListener('click', interrupt);
+        const f = h('button.fx-skip.fx-loop-stop', { text: LOOP.stop ? 'Fin de série après cette image…' : `Série ${count} · Arrêter après celle-ci`, title: 'Terminer l’image en cours puis arrêter la série', disabled: LOOP.stop || !!stopping });
+        f.addEventListener('click', () => { if (LOOP) { LOOP.stop = true; renderGenButtons(); } });
+        g.replaceChildren(i, f);
+      } else if (BUSY || PREPARING || detailing) {
         const stopping = BUSY ? BUSY.stopping : PREPARING ? PREPARING.canceled : false;
         const i = h('button.fx-interrupt', { text: detailing ? 'Kane Detailer…' : stopping ? 'Interruption…' : 'Interrompre', title: 'Interrompre (Ctrl+Entrée ou Échap)', disabled: stopping || detailing }); i.addEventListener('click', interrupt);
         const s = h('button.fx-skip', { text: 'Passer l’image', title: 'Passer à l\'image suivante du lot (Alt+Entrée)' }); s.addEventListener('click', skip);
@@ -675,6 +683,10 @@
         if (c !== EDIT) b.innerHTML = KS.icon('sparkles');
         b.append(c === EDIT ? 'Ajouter le dessin' : 'Générer');
         b.addEventListener('click', () => c.action ? c.action() : generate(c.k));
+        if (c !== EDIT) {
+          b.title = 'Générer (Ctrl+Entrée) · clic droit : génération en série ou infinie';
+          b.addEventListener('contextmenu', e => { e.preventDefault(); e.stopPropagation(); loopMenu(c.k, e.clientX, e.clientY); });
+        }
         g.replaceChildren(b);
       }
     }
@@ -1853,6 +1865,7 @@
 
   /* ---------------------------------------------------------------- génération */
   let BUSY = null, PREPARING = null, progTimer = null, tickBusy = false;
+  let LOOP = null; // génération en série : { k, total (0 = infinie), done, stop }
   async function tick() {
     if (tickBusy || !BUSY) return; tickBusy = true;
     try {
@@ -1886,6 +1899,7 @@
     }
   }
   const interrupt = () => {
+    if (LOOP) LOOP.stop = true;
     if (PREPARING) PREPARING.canceled = true;
     if (BUSY) {
       if (BUSY.stopping) return;
@@ -1973,22 +1987,57 @@
     if (r) KS.toast('Un entraînement LoRA est en cours (' + r + ') : la carte graphique est prise. Attendez sa fin ou arrêtez-le dans Lora Studio.', 'info', 6000);
     return !!r;
   }
-  async function generate(k) {
-    if (BUSY || PREPARING || detailing) return;
+  // Renvoie true quand de nouvelles images sont arrivées (sert à la génération en série)
+  async function generate(k, loop = null) {
+    if (BUSY || PREPARING || detailing || (LOOP && LOOP !== loop)) return false;
     CTX.i2i.finishStroke && CTX.i2i.finishStroke();
     const prep = PREPARING = { k, canceled: false };
+    const before = OUT[k].items;
     renderGenButtons();
     try {
-      if (await trainingRuns() || prep.canceled) return;
-      if (!(await ensureCat()) || prep.canceled) return;
+      if (await trainingRuns() || prep.canceled) return false;
+      if (!(await ensureCat()) || prep.canceled) return false;
       const st = FX[k]; st.seed = -1; st.subseed = -1; save();
       const p = await payloadFor(k, st);
-      if (prep.canceled) return;
+      if (prep.canceled) return false;
       rememberPrompt(st);
       if (k === 't2i') await runT2I(p);
       else await runI2I(p, st);
-    } catch (e) { KS.toast('Génération impossible : ' + e.message, 'err', 7000); }
+      return OUT[k].items !== before;
+    } catch (e) { KS.toast('Génération impossible : ' + e.message, 'err', 7000); return false; }
     finally { if (PREPARING === prep) PREPARING = null; renderGenButtons(); }
+  }
+  /* ---------------------------------------------------------------- génération en série / infinie (clic droit sur Générer) */
+  async function generateLoop(k, total) {
+    if (BUSY || PREPARING || detailing || LOOP) return;
+    const L = LOOP = { k, total: Math.max(0, Math.floor(+total || 0)), done: 0, stop: false };
+    KS.toast(L.total ? `Série de ${L.total} générations lancée` : 'Génération infinie lancée : « Arrêter après celle-ci » ou Interrompre pour finir', 'info', 4000);
+    try {
+      while (!L.stop && (!L.total || L.done < L.total)) {
+        const ok = await generate(k, L);
+        if (!ok) break; // erreur, annulation ou rien à générer : on ne boucle jamais à vide
+        L.done++;
+        renderGenButtons();
+      }
+    } finally {
+      if (LOOP === L) LOOP = null;
+      renderGenButtons();
+      KS.toast(`Série terminée : ${L.done} génération${L.done > 1 ? 's' : ''}`, 'ok', 3500);
+    }
+  }
+  function loopMenu(k, x, y) {
+    if (BUSY || PREPARING || detailing || LOOP) return;
+    const n = (FX.loopCount = Math.max(2, Math.min(9999, Math.floor(+FX.loopCount || 10))));
+    ui.menu([
+      { label: 'Génération infinie (jusqu’à Stop)', icon: 'rotate-cw', action: () => generateLoop(k, 0) },
+      { sep: true },
+      ...[5, 10, 20, 50].map(v => ({ label: `${v} générations`, icon: 'sparkles', action: () => generateLoop(k, v) })),
+      { label: `Nombre personnalisé… (dernier : ${n})`, icon: 'sliders', action: async () => {
+        const v = await KS.prompt('Génération en série', 'Nombre de générations', n, { type: 'number', min: 1, max: 9999, step: 1 });
+        if (v == null) return;
+        FX.loopCount = v; save(); generateLoop(k, v);
+      } },
+    ], x, y);
   }
   async function runT2I(p, firstpass, snap = snapParams(FX.t2i)) {
     const r = await runForge('t2i', () => N.forgeTxt2img(url(), p, firstpass));
@@ -2463,7 +2512,7 @@
 
   /* ---------------------------------------------------------------- bascule Édition ⇄ Studio IA */
   C.studioGenerate = () => {
-    if (BUSY || PREPARING) return interrupt();
+    if (BUSY || PREPARING || LOOP) return interrupt();
     if (detailing) return;
     if (!SD.on) return C.sendToStudio('img2img');
     if (FX.tab === 'extras') return runExtras();

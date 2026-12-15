@@ -770,6 +770,8 @@ body.fx-i2i .fx-ta.fx-prompt { min-height: 58px; }
 .fx-interrupt { border: 1px solid var(--danger); background: var(--danger); color: var(--accent-ink); }
 .fx-generate:disabled, .fx-interrupt:disabled { opacity: .5; cursor: default; }
 .fx-skip { border: 1px solid var(--border-2); background: var(--raised); color: var(--text); }
+.fx-loop-stop { white-space: normal; line-height: 1.25; font-size: 12px; padding: 4px 8px; }
+.fx-loop-stop:disabled { opacity: .6; cursor: default; }
 body.fx-i2i .fx-generate, body.fx-i2i .fx-interrupt, body.fx-i2i .fx-skip { height: 58px; }
 .fx-ptools-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: stretch; }
 .fx-ptools { display: flex; flex-wrap: wrap; gap: 6px; }
