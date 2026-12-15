@@ -25,7 +25,6 @@
     prompt: '', negative_prompt: '', styles: [], sampler_name: 'SEEDS 3', scheduler: 'Beta57', steps: 22, width: 1024, height: 1024, n_iter: 1, batch_size: 1,
     cfg_scale: 4, distilled_cfg_scale: 3, seed: -1, seedExtra: false, subseed: -1, subseed_strength: 0, seed_resize_from_w: 0, seed_resize_from_h: 0,
     kd: { enabled: false, skip: false, parts: ['vetements', 'poitrine', 'cheveux', 'mains', 'visage', 'yeux'], forces: {}, keep: 0.8, resolution: 1024, detail: 0, upscale: 1, showZones: true, tries: 2, repair: true, grain: 0.5, glow: true, age: true, autotag: true, soft: true, wd: true, small: true, redraw: true },
-    kctrl: KS.studioPose ? KS.studioPose.defaults() : { enabled: false },
     noom: { unet: false, vae: false }, script: 'None', scriptArgs: {}, open: {},
   });
   const DEF = {
@@ -150,7 +149,6 @@
 
   /* ---------------------------------------------------------------- petits composants façon Forge (module studio/ui.js) */
   const { field, row2, row3, ebtn, tbtn, ibtn, sect, slider, select, radio, check, text, tabs, acc, md, tokens } = KS.studioUi({ save, onToggleAcc: () => renderParams() });
-  KS.studioPose && KS.studioPose.init({ FX, save, getCat: () => cat, reloadCat: loadCat, url, ensureCat, onChanged: () => { renderPills(CTX.t2i); renderPills(CTX.i2i); if (els.rail) renderRail(); }, getDoc: D, getSelected: () => selItem('t2i') || selItem('i2i') });
 
   /* ---------------------------------------------------------------- formats (puces FORMAT du thème Modern UI) */
   const SCALES = {
@@ -184,7 +182,7 @@
   const EDIT = { k: 't2i', action: () => C.editorDraw() };
   const els = {};
   let root = null;
-  const RAIL = [['txt2img', 'Créer', 'file-plus'], ['img2img', 'Transformer', 'image'], ['angle', 'Angle', 'angle'], ['pose', 'Pose', 'pose'], ['extras', 'Agrandir', 'upscale'], ['pnginfo', 'Paramètres PNG', 'info'],
+  const RAIL = [['txt2img', 'Créer', 'file-plus'], ['img2img', 'Transformer', 'image'], ['extras', 'Agrandir', 'upscale'], ['pnginfo', 'Paramètres PNG', 'info'],
     ['imgcut', 'Découper', 'crop'], ['settings', 'Réglages', 'settings']];
   function mountPage() {
     root = KS.$('#studio');
@@ -214,19 +212,13 @@
   }
   function renderRail() {
     els.rail.replaceChildren();
-    const poseOn = !!(KS.studioPose && (KS.studioPose.isActive('t2i') || KS.studioPose.isActive('i2i')));
     for (const [id, label, icon] of RAIL) {
-      const cls = (FX.tab === id ? '.on' : '') + (id === 'pose' && poseOn ? '.fx-rail-active' : '');
-      const b = h('button' + cls, { type: 'button', title: id === 'pose' ? 'Kane Control · Éditeur de pose 133 pts' : (label + ' · ' + id) }, h('span', { html: KS.icon(icon) }), h('span', { text: label }));
+      const cls = FX.tab === id ? '.on' : '';
+      const b = h('button' + cls, { type: 'button', title: label + ' · ' + id }, h('span', { html: KS.icon(icon) }), h('span', { text: label }));
       b.addEventListener('click', () => {
         if (id === 'imgcut') {
           const it = FX.tab === 'img2img' ? selItem('i2i') || (i2iDoc && { canvas: sourceFor(i2iDoc, true), name: i2iDoc.name }) : FX.tab === 'extras' ? selItem('ex') || OUT.exSrc : FX.tab === 'pnginfo' ? OUT.png : selItem('t2i');
           return C.socialCut(it ? { canvas: it.canvas, name: it.name || docName(it) } : undefined);
-        }
-        if (id === 'pose') {
-          const target = FX.tab === 'img2img' ? 'i2i' : 't2i';
-          if (FX.tab !== 'txt2img' && FX.tab !== 'img2img') { FX.tab = 'txt2img'; save(); render(); }
-          return KS.studioPose && KS.studioPose.open(target);
         }
         FX.tab = id; save(); render();
       });
@@ -314,20 +306,16 @@
     renderRail(); renderTop();
     for (const c of Object.values(CTX)) { c.left = null; c.genbox = null; c.promptTa = null; c.modes = null; }
     els.out = null; els.i2iOut = null; els.exGen = null; els.exOut = null;
-    if (FX.tab !== 'angle') KS.angleTab?.onLeave?.();
     let content;
     switch (FX.tab) {
       case 'img2img': content = i2iTab(); break;
       case 'extras': content = extrasTab(); break;
       case 'pnginfo': content = pngTab(); break;
       case 'settings': content = settingsTab(); break;
-      case 'angle': content = h('div.ag-page'); break;
       default: FX.tab = 'txt2img'; content = t2iTab();
     }
     els.body.replaceChildren(content);
     els.body.classList.toggle('fx-fit', FX.tab === 'txt2img' || FX.tab === 'img2img');
-    document.body.classList.toggle('fx-angle', FX.tab === 'angle');
-    if (FX.tab === 'angle') KS.angleTab ? KS.angleTab.render(content) : content.append(h('div.fx-note', { text: 'Angle indisponible.' }));
   }
   function t2iTab() {
     const c = CTX.t2i;
@@ -583,7 +571,6 @@
         h('div.fx-pop-row', tbtn('Parcourir tous les LoRA', () => { closePop(); st.open._sub = 'lora'; save(); toggleDrawer(true); renderCtx(c); }, '.primary.sm'),
           h('span.fx-info', { text: 'Ctrl+↑ / Ctrl+↓ dans l’invite : poids' }))]) }),
       cat && cat.kdInfo ? pill('kd', 'Kane Detailer', { icon: 'sparkles', on: !!st.kd.enabled, title: 'Clic : activer ou couper Kane Detailer (ses réglages sont dans le tiroir)', onClick: () => { st.kd.enabled = !st.kd.enabled; save(); renderParams(); } }) : null,
-      KS.studioPose && (c.k === 't2i' || c.k === 'i2i') ? pill('pose', KS.studioPose.pillLabel(c.k), { icon: 'pose', on: KS.studioPose.isActive(c.k), title: 'Kane Control — importer une image de pose, éditer le squelette 133 pts et guider ANIMA', onClick: () => KS.studioPose.open(c.k) }) : null,
       c.k === 't2i' ? pill('hires', 'Hires fix', { icon: 'maximize', on: !!st.enable_hr, title: 'Clic : activer ou couper le hires fix (ses réglages sont dans le tiroir)', onClick: () => { st.enable_hr = !st.enable_hr; save(); renderParams(); } }) : null,
       pill('neg', words ? 'Négatif · ' + words : 'Négatif', { icon: FX.negOpen ? 'chevron-down' : 'chevron-right', on: !!FX.negOpen, title: 'Afficher ou replier l’invite négative', onClick: () => { FX.negOpen = !FX.negOpen; save(); renderPills(c); c.negSync && c.negSync(); if (FX.negOpen && c.negTa) c.negTa.focus(); } }),
       (cat && cat.styles && cat.styles.length) || st.styles.length ? stylesPicker(c.k) : null,
@@ -1481,7 +1468,7 @@
     if (!it) return;
     if (!N || !N.forgeKaneDetail || !(cat && cat.kdInfo)) return KS.toast('Kane Detailer n’est pas dans ce moteur : mettez Kane OS à jour puis redémarrez le moteur du Studio.', 'err', 5000);
     if (KS.animationBusy) return KS.toast('Le moteur IA est réservé à Animation Wallpaper Engine. Attendez la fin de sa tâche.', 'info', 4000);
-    if (BUSY || PREPARING || detailing || KS.angleTab?.isBusy?.()) return KS.toast('Attendez la fin de la génération en cours.', 'info', 2500);
+    if (BUSY || PREPARING || detailing) return KS.toast('Attendez la fin de la génération en cours.', 'info', 2500);
     detailing = true; renderGenButtons();
     try {
       if (await trainingRuns()) return;
@@ -1618,7 +1605,7 @@
   async function redoZone(key, it, zone, mask = null) {
     if (!(N && N.forgeKaneRedo && cat && cat.kdInfo && cat.kdInfo.redo)) return KS.toast('Ce moteur ne sait pas refaire une zone : mettez à jour le moteur du Studio et redémarrez-le.', 'err', 5000);
     if (KS.animationBusy) return KS.toast('Le moteur IA est réservé à Animation Wallpaper Engine. Attendez la fin de sa tâche.', 'info', 4000);
-    if (BUSY || PREPARING || detailing || KS.angleTab?.isBusy?.()) return KS.toast('Attendez la fin de la génération en cours.', 'info', 2500);
+    if (BUSY || PREPARING || detailing) return KS.toast('Attendez la fin de la génération en cours.', 'info', 2500);
     detailing = true; renderGenButtons();
     try {
       if (await trainingRuns()) return;
@@ -1779,8 +1766,6 @@
         { label: 'Voir les zones (Kane Detailer)', icon: 'grid', action: () => detectItem(key, it) },
         it.kdZones ? { label: 'Zones repeintes (Kane Detailer)', icon: 'eye', action: () => showZones(it, key) } : null,
         { label: 'Peindre une zone (Kane Detailer)…', icon: 'brush', action: () => kdPaintZone(key, it) },
-        KS.studioPose ? { label: 'Copier la pose (Kane Control)…', icon: 'pose', action: () => { FX.tab = 'txt2img'; save(); render(); KS.studioPose.importCanvas(it.canvas, it.name || 'Image Studio', 't2i'); } } : null,
-        KS.angleTab ? { label: 'Changer l’angle (Caméra IA)…', icon: 'angle', action: () => KS.angleTab.openWith(it.canvas, it.name || 'Image Studio', it.info) } : null,
         it.before ? { label: it.from === 'Kane Detailer' ? 'Avant / après' : 'Comparer à l’original', icon: 'compare', action: () => compareBefore(it) } : null,
         key === 't2i' && it.info ? { label: 'Refaire avec un autre modèle…', icon: 'compare', action: () => remakeWithModel(it) } : null].filter(Boolean) });
       const area = main.querySelector('.iv-viewport');
@@ -1951,7 +1936,6 @@
       });
     }
     if (st.kd.enabled && st.kd.parts.length && cat && cat.kdInfo) p.alwayson_scripts['Kane Detailer'] = { args: [{ enabled: true, parts: st.kd.parts, forces: { ...st.kd.forces }, skip: k === 'i2i' && !!st.kd.skip, keep: +st.kd.keep, resolution: +st.kd.resolution, detail: +st.kd.detail || 0, upscale: +st.kd.upscale || 1, tries: +st.kd.tries || 1, repair: !!st.kd.repair, grain: +st.kd.grain || 0, glow: !!st.kd.glow, age: !!st.kd.age, autotag: st.kd.autotag !== false, soft: st.kd.soft !== false, wd: st.kd.wd !== false, small: st.kd.small !== false, redraw: st.kd.redraw !== false }] };
-    if (KS.studioPose) { const kc = KS.studioPose.payload(k, st); if (kc) Object.assign(p.alwayson_scripts, kc); }
     if (k === 't2i' && st.sampler_name === 'KaneDraw' && cat && cat.kdrawInfo) {
       const s = st.kdraw;
       p.alwayson_scripts.KaneDraw = { args: [{ spots: +s.spots, masses: +s.masses, guidance: +s.guidance, faces: !!s.faces, seed2: +s.seed2, fusion: +s.fusion,
@@ -1990,7 +1974,7 @@
     return !!r;
   }
   async function generate(k) {
-    if (BUSY || PREPARING || detailing || KS.angleTab?.isBusy?.()) return;
+    if (BUSY || PREPARING || detailing) return;
     CTX.i2i.finishStroke && CTX.i2i.finishStroke();
     const prep = PREPARING = { k, canceled: false };
     renderGenButtons();
@@ -2019,7 +2003,7 @@
   }
   // ✨ de Forge : la même image, refaite avec le hires fix (image de première passe)
   async function upscaleHires(it) {
-    if (!it || BUSY || PREPARING || detailing || KS.angleTab?.isBusy?.()) return;
+    if (!it || BUSY || PREPARING || detailing) return;
     const prep = PREPARING = { k: 't2i', canceled: false }; renderGenButtons();
     try {
       if (await trainingRuns() || prep.canceled) return;
@@ -2144,7 +2128,7 @@
   }
   const stamp = () => { const t = new Date(), p = n => String(n).padStart(2, '0'); return `${t.getFullYear()}${p(t.getMonth() + 1)}${p(t.getDate())}-${p(t.getHours())}${p(t.getMinutes())}${p(t.getSeconds())}`; };
   async function runExtras() {
-    if (BUSY || PREPARING || detailing || KS.angleTab?.isBusy?.()) return;
+    if (BUSY || PREPARING || detailing) return;
     const prep = PREPARING = { k: 'ex', canceled: false }; renderExGen();
     const items = [];
     try {
@@ -2327,7 +2311,7 @@
   };
   C.editorDraw = async () => {
     if (BUSY || PREPARING) return interrupt();
-    if (detailing || KS.angleTab?.isBusy?.()) return KS.toast('Attendez la fin de l’opération en cours dans le Studio.', 'info', 2500);
+    if (detailing) return KS.toast('Attendez la fin de l’opération en cours dans le Studio.', 'info', 2500);
     const d = D(), mode = FX.editor.target, st = clone(FX.t2i), options = clone(FX.editor);
     // Garder les réseaux actifs, jamais la scène précédente ni ses mots déclencheurs.
     const tags = st.prompt.match(/<(?:lora|lyco):[^>]+>/gi) || [];
@@ -2423,7 +2407,7 @@
     await setOptions({ sd_model_checkpoint: m.title }, 'Checkpoint : ' + norm(m.title) + ' (chargé à la prochaine génération)');
   };
   KS.studioApi = {
-    isBusy: () => !!(BUSY || PREPARING || detailing || KS.angleTab?.isBusy?.()),
+    isBusy: () => !!(BUSY || PREPARING || detailing),
     interrupt,
     addToPrompt: async (text) => { const st = FX.t2i; st.prompt = (st.prompt ? st.prompt.replace(/\s+$/, '') + ' ' : '') + text; save(); FX.tab = 'txt2img'; await C.toggleStudio(true); if (N.forgeRefreshLoras && KS.engine && KS.engine.ready()) { await N.forgeRefreshLoras(url()); await loadCat(); } render(); },
     reloadCat: loadCat, cat: () => cat, selected: () => selItem('t2i'),
@@ -2480,7 +2464,7 @@
   /* ---------------------------------------------------------------- bascule Édition ⇄ Studio IA */
   C.studioGenerate = () => {
     if (BUSY || PREPARING) return interrupt();
-    if (detailing || KS.angleTab?.isBusy?.()) return;
+    if (detailing) return;
     if (!SD.on) return C.sendToStudio('img2img');
     if (FX.tab === 'extras') return runExtras();
     if (FX.tab === 'txt2img' || FX.tab === 'img2img') return generate(FX.tab === 'img2img' ? 'i2i' : 't2i');
@@ -2497,7 +2481,6 @@
     } else {
       CTX.i2i.finishStroke && CTX.i2i.finishStroke();
       CTX.i2i.finishStroke = null; CTX.i2i.paintDraw = null;
-      KS.angleTab?.dispose?.();
       if (root) { root.replaceChildren(); root.className = ''; }
       for (const c of Object.values(CTX)) { c.left = null; c.genbox = null; c.promptTa = null; c.modes = null; }
       els.out = null; els.i2iOut = null;

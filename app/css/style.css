@@ -1142,20 +1142,3 @@ html.kn-pinned #app > :not(#titlebar) { margin-left: 228px; }
 .mg-result { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
 .mg-bar { margin-top: 4px; }
 
-/* Angle (Studio IA) */
-body.studio.fx-angle .fx-body { overflow: hidden; display: flex; flex-direction: column; }
-.ag-page { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 12px; }
-.ag-view { position: relative; min-width: 0; min-height: 0; display: flex; align-items: center; justify-content: center; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; background: var(--field); }
-.ag-frame { position: relative; box-shadow: 0 0 0 1px var(--border-2);
-  background: repeating-conic-gradient(#c9ccd2 0 25%, #eceef1 0 50%) 0 0 / 16px 16px; }
-.ag-frame > * { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-.ag-res[hidden] { display: none; }
-.ag-gl { outline: none; cursor: grab; }
-.ag-empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 14px; pointer-events: none; }
-.ag-side { min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 10px; padding-right: 2px; }
-.ag-sec { gap: 9px; }
-.ag-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.ag-actions { display: flex; flex-direction: column; gap: 6px; }
-.ag-actions .fx-btn2 { height: auto; min-height: 32px; padding: 7px 12px; white-space: normal; text-align: left; }
-.ag-go { width: 100%; }
-.ag-row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
