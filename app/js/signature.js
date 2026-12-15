@@ -127,7 +127,7 @@
     const lw = Math.max(90, Math.floor(l * SIGNATURE_LARGEUR)), marge = Math.floor(Math.min(l, hh) * SIGNATURE_MARGE);
     const m = S.monogrammes(), [w, sh] = largeur(m.noir, lw);
     const px = l - w - marge, py = hh - sh - marge;
-    const d = x.getImageData(Math.max(0, px), Math.max(0, py), Math.max(1, Math.min(w, l)), Math.max(1, Math.min(sh, hh))).data;
+    const d = U.getData(c, { x: Math.max(0, px), y: Math.max(0, py), w: Math.max(1, Math.min(w, l)), h: Math.max(1, Math.min(sh, hh)) }).data;
     let somme = 0;
     for (let i = 0; i < d.length; i += 4) somme += 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
     const lum = somme / (d.length / 4);

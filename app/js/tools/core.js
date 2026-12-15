@@ -19,7 +19,8 @@
   const OPT_LIMITS = {
     size: [1, 2500], hardness: [0, 100], opacity: [1, 100], flow: [1, 100],
     smoothing: [0, 100], spacing: [1, 200], strength: [1, 100], amount: [1, 100],
-    tolerance: [0, 255],
+    tolerance: [0, 255], roundness: [10, 100], angle: [0, 360],
+    scatter: [0, 200], sizeJitter: [0, 100], angleJitter: [0, 100],
   };
   function sanitizeOpts(defaults, saved) {
     const out = Object.assign({}, defaults || {});
@@ -177,15 +178,23 @@
     }
     return null;
   };
-  // Taille + dureté + aperçu de l'empreinte
+  // Taille + dureté + aperçu de l'empreinte (cliquable pour ouvrir préréglages et dynamique)
   T.brushControl = t => {
-    const prev = h('canvas', { width: 26, height: 26, style: { borderRadius: '6px', background: 'var(--field)', border: '1px solid var(--border)' } });
+    const prev = h('canvas', { width: 26, height: 26, 'data-tip': 'Forme, dynamique et préréglages (ou clic droit)', style: { borderRadius: '6px', background: 'var(--field)', border: '1px solid var(--border)', cursor: 'pointer' } });
     const draw = () => {
       const x = prev.getContext('2d'); x.clearRect(0, 0, 26, 26);
-      const tp = KS.Brush.tip(20, (t.o.hardness ?? 100) / 100, getComputedStyle(document.body).getPropertyValue('--text').trim() || '#fff');
-      x.drawImage(tp, 13 - tp.width / 2, 13 - tp.height / 2);
+      const col = getComputedStyle(document.body).getPropertyValue('--text').trim() || '#fff';
+      KS.Brush.drawTip(x, 13, 13, 20, (t.o.hardness ?? 100) / 100, col, {
+        roundness: (t.o.roundness ?? 100) / 100,
+        angle: ((t.o.angle ?? 0) * Math.PI) / 180,
+      });
     };
     draw();
+    prev.addEventListener('click', () => {
+      if (!T.brushGesture?.picker) return;
+      const r = prev.getBoundingClientRect();
+      T.brushGesture.picker(t, r.left, r.bottom + 6, null);
+    });
     const size = ui.scrub({ label: 'Taille', value: t.o.size, min: 1, max: 2500, unit: 'px', log: true, onInput: v => { T.setOpt(t, 'size', v); } });
     const hard = t.o.hardness != null ? ui.scrub({ label: 'Dureté', value: t.o.hardness, min: 0, max: 100, unit: '%', onInput: v => { T.setOpt(t, 'hardness', v); draw(); } }) : null;
     const g = h('div.opt-group', prev, size, hard);
@@ -204,15 +213,39 @@
     V.canvas.style.cursor = c === 'none' ? 'none' : c;
   };
   T.drawBrushCursor = (ctx, size, opts = {}) => {
-    const m = V.mouse; if (!m || !KS.state.doc) return;
+    const m = V.mouse;
+    const doc = KS.state.doc;
+    if (!doc) return;
+    const hasDocPos = Number.isFinite(opts.x) && Number.isFinite(opts.y);
+    if (!m && !hasDocPos) return;
+    const docX = hasDocPos ? opts.x : m.x, docY = hasDocPos ? opts.y : m.y;
+    const scr = hasDocPos ? V.toScreen(docX, docY) : { x: m.sx, y: m.sy };
     const r = Math.max(0.5, size * V.zoom / 2);
+    const rd = U.clamp(Number.isFinite(opts.roundness) ? opts.roundness / 100 : 1, 0.1, 1);
+    const baseRad = (Number.isFinite(opts.angle) ? opts.angle : 0) * Math.PI / 180;
+    const strokeShape = (sx, sy, rad, ghost) => {
+      ctx.beginPath();
+      if (rd >= 0.99) ctx.arc(sx, sy, r, 0, Math.PI * 2);
+      else ctx.ellipse(sx, sy, r, Math.max(0.5, r * rd), rad, 0, Math.PI * 2);
+      ctx.lineWidth = ghost ? 2 : 2.5;
+      ctx.strokeStyle = ghost ? 'rgba(0,0,0,0.3)' : 'rgba(0,0,0,0.55)';
+      ctx.stroke();
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = ghost ? 'rgba(130,210,255,0.7)' : 'rgba(255,255,255,0.95)';
+      ctx.stroke();
+    };
     ctx.save();
-    ctx.beginPath(); ctx.arc(m.sx, m.sy, r, 0, Math.PI * 2);
-    ctx.lineWidth = 2.5; ctx.strokeStyle = 'rgba(0,0,0,0.55)'; ctx.stroke();
-    ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(255,255,255,0.95)'; ctx.stroke();
+    strokeShape(scr.x, scr.y, baseRad, false);
     if (r < 6 || opts.cross) {
-      ctx.beginPath(); ctx.moveTo(m.sx - 5, m.sy); ctx.lineTo(m.sx + 5, m.sy); ctx.moveTo(m.sx, m.sy - 5); ctx.lineTo(m.sx, m.sy + 5);
+      ctx.beginPath(); ctx.moveTo(scr.x - 5, scr.y); ctx.lineTo(scr.x + 5, scr.y); ctx.moveTo(scr.x, scr.y - 5); ctx.lineTo(scr.x, scr.y + 5);
       ctx.lineWidth = 2.5; ctx.strokeStyle = 'rgba(0,0,0,0.55)'; ctx.stroke(); ctx.lineWidth = 1; ctx.strokeStyle = '#fff'; ctx.stroke();
+    }
+    if (opts.symmetry && opts.symmetry.mode && opts.symmetry.mode !== 'off' && KS.Brush?.symmetryPoints) {
+      const pts = KS.Brush.symmetryPoints(docX, docY, baseRad, opts.symmetry);
+      for (let i = 1; i < pts.length; i++) {
+        const sp = V.toScreen(pts[i].x, pts[i].y);
+        strokeShape(sp.x, sp.y, pts[i].ang, true);
+      }
     }
     ctx.restore();
   };

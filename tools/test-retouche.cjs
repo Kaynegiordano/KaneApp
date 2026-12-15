@@ -18,8 +18,11 @@ const check = (ok, msg) => { console.log((ok ? 'OK ' : 'ÉCHEC ') + msg); if (!o
 
 app.whenReady().then(async () => {
   const win = new BrowserWindow({ show: false, width: 1400, height: 900, useContentSize: true, webPreferences: { preload, contextIsolation: false, sandbox: false, backgroundThrottling: false, offscreen: true } });
-  const errors = [];
-  win.webContents.on('console-message', d => { if (d.level === 'error') errors.push(d.message); });
+  const errors = [], wrfWarnings = [];
+  win.webContents.on('console-message', d => {
+    if (d.level === 'error') errors.push(d.message);
+    if (/willReadFrequently/i.test(d.message)) wrfWarnings.push(d.message);
+  });
   await win.loadFile(path.join(__dirname, '../app/index.html'));
   const js = s => win.webContents.executeJavaScript(s);
   const pause = ms => new Promise(r => setTimeout(r, ms));
@@ -191,7 +194,7 @@ app.whenReady().then(async () => {
       send({ type: 'mouseMove', x: mt.x, y: mt.y, modifiers: ['alt'] }); send({ type: 'mouseDown', x: mt.x, y: mt.y, button: 'left', clickCount: 1, modifiers: ['alt'] }); await pause(20);
       send({ type: 'mouseUp', x: mt.x, y: mt.y, button: 'left', clickCount: 1, modifiers: ['alt'] }); await pause(120);
     }
-    const px = async () => js(`(() => { const r = KS.view.canvas.getBoundingClientRect(); const d = KS.view.ctx.getImageData(Math.round(KS.view.canvas.width / 2), Math.round(KS.view.canvas.height / 2), 1, 1).data; return [d[0], d[1], d[2]].join(','); })()`);
+    const px = async () => js(`(() => { const d = KS.util.getData(KS.view.canvas, { x: Math.round(KS.view.canvas.width / 2), y: Math.round(KS.view.canvas.height / 2), w: 1, h: 1 }).data; return [d[0], d[1], d[2]].join(','); })()`);
     const shown = await js('KS.state.doc.maskView === KS.state.doc.active');
     await js('KS.view.render()'); const pxMask = await px();
     check(!!mt && shown && pxMask === '255,255,255', 'Alt + clic sur la vignette du masque : masque seul à l’écran (pixel ' + pxMask + ')');
@@ -225,12 +228,12 @@ app.whenReady().then(async () => {
     await drag(c2.x - 60, c2.y, c2.x + 60, c2.y, { steps: 10 });
     const painted = await js(`(() => {
       const d = KS.state.doc, L = d.active;
-      const p = L.ctx.getImageData(200, 150, 1, 1).data;
+      const p = KS.util.getData(L.canvas, { x: 200, y: 150, w: 1, h: 1 }).data;
       return { r: p[0], g: p[1], b: p[2], a: p[3], hist: d.history.items.length };
     })()`);
     check(painted.r > 200 && painted.g < 40 && painted.b < 50 && painted.a === 255, `Pinceau (tracé réel) : pixel peint (${painted.r},${painted.g},${painted.b})`);
     await js(`KS.state.doc.history.undo()`);
-    const undone = await js(`(() => { const p = KS.state.doc.active.ctx.getImageData(200, 150, 1, 1).data; return p[0] === 255 && p[1] === 255 && p[2] === 255; })()`);
+    const undone = await js(`(() => { const p = KS.util.getData(KS.state.doc.active.canvas, { x: 200, y: 150, w: 1, h: 1 }).data; return p[0] === 255 && p[1] === 255 && p[2] === 255; })()`);
     check(undone, 'Pinceau : Ctrl+Z annule le tracé');
     // 17b. Double-0 ne doit jamais mettre l'opacité du pinceau à 0 %
     await key('0'); await key('0');
@@ -243,7 +246,7 @@ app.whenReady().then(async () => {
       b.move({ x: 81, y: 80, pressure: 0.1, shift: false, alt: false, ctrl: false }, d);
       const validRect = b.stroke && b.stroke.rect && Number.isFinite(b.stroke.rect.x) && Number.isFinite(b.stroke.rect.w);
       b.up({ x: 81, y: 80, pressure: 0.1, shift: false, alt: false, ctrl: false }, d);
-      const p = L.ctx.getImageData(80, 80, 1, 1).data;
+      const p = KS.util.getData(L.canvas, { x: 80, y: 80, w: 1, h: 1 }).data;
       return validRect && p[0] > 180 && p[1] < 80;
     })()`);
     check(penOk, 'Pinceau (baisse de pression à dist=0) : aucun NaN, pixels bien validés');
@@ -260,8 +263,8 @@ app.whenReady().then(async () => {
       b.down({ x: 100, y: 140, pressure: 1, shift: false, alt: false, ctrl: false }, d);
       b.up({ x: 100, y: 140, pressure: 1, shift: false, alt: false, ctrl: false }, d);
       b.o.blend = 'normal';
-      const inside = L.ctx.getImageData(110, 140, 1, 1).data;
-      const outside = L.ctx.getImageData(90, 140, 1, 1).data;
+      const inside = KS.util.getData(L.canvas, { x: 110, y: 140, w: 1, h: 1 }).data;
+      const outside = KS.util.getData(L.canvas, { x: 90, y: 140, w: 1, h: 1 }).data;
       return inside[0] < 10 && inside[1] < 10 && inside[2] < 10 && inside[3] === 255 && outside[3] === 0;
     })()`);
     check(blendOk, 'Pinceau : mode de fusion Produit + verrouillage de la transparence');
@@ -298,13 +301,109 @@ app.whenReady().then(async () => {
       KS.setFG({ r: 0, g: 0, b: 0 });
       const b = KS.tools.byId.brush;
       b.down({ x: 50, y: 50, pressure: 1, shift: false, alt: false, ctrl: false }, d);
-      const mid = L.mask.canvas.getContext('2d').getImageData(50, 50, 1, 1).data[0];
+      const mid = KS.util.getData(L.mask.canvas, { x: 50, y: 50, w: 1, h: 1 }).data[0];
       b.cancel(d);
-      const after = L.mask.canvas.getContext('2d').getImageData(50, 50, 1, 1).data[0];
+      const after = KS.util.getData(L.mask.canvas, { x: 50, y: 50, w: 1, h: 1 }).data[0];
       L.editMask = false;
       return mid < 50 && after === 255 && !b.stroke && !b.target;
     })()`);
     check(cancelOk, 'Pinceau sur masque : cancel() restaure les pixels d’origine');
+    // 18. Nouvelles améliorations Retouche : formes/préréglages, symétrie, ficelle tirée, aperçu dégradé sur masque, 0 avertissement willReadFrequently
+    const shapeOk = await js(`(() => {
+      const d = KS.createDoc({ name: 'TestAmelio', width: 400, height: 300, background: 'white' });
+      KS.addDoc(d); KS.view.setZoom(1); KS.view.center();
+      KS.setFG({ r: 20, g: 40, b: 220 });
+      KS.tools.select('brush');
+      const b = KS.tools.byId.brush;
+      Object.assign(b.o, { size: 40, hardness: 100, opacity: 100, flow: 100, roundness: 25, angle: 0, scatter: 0, sizeJitter: 0, angleJitter: 0, followAngle: false, smoothing: 0, pullString: false });
+      b.down({ x: 200, y: 150, pressure: 1, shift: false, alt: false, ctrl: false }, d);
+      b.up({ x: 200, y: 150, pressure: 1, shift: false, alt: false, ctrl: false }, d);
+      const wide = KS.util.getData(d.active.canvas, { x: 215, y: 150, w: 1, h: 1 }).data;
+      const tall = KS.util.getData(d.active.canvas, { x: 200, y: 165, w: 1, h: 1 }).data;
+      b.o.roundness = 100;
+      return wide[2] > 180 && wide[0] < 60 && tall[0] === 255 && tall[1] === 255 && tall[2] === 255;
+    })()`);
+    check(shapeOk, 'Forme elliptique (arrondi 25 %) : empreinte large et fine');
+    const presetOk = await js(`(() => {
+      KS.tools.select('brush'); KS.tools.renderOptions();
+      document.querySelector('#optionsbar canvas').click();
+      const cal = document.querySelector('.brush-picker [data-preset="calligraphy"]');
+      if (!cal) return false;
+      cal.click();
+      const b = KS.tools.byId.brush;
+      const afterCal = b.o.roundness === 28 && b.o.angle === 325;
+      const add = document.querySelector('.brush-picker .bp-preset.add');
+      const n0 = (KS.prefs.brushPresets || []).length;
+      add && add.click();
+      const n1 = (KS.prefs.brushPresets || []).length;
+      KS.tools.brushGesture.closePicker();
+      return afterCal && n1 === n0 + 1;
+    })()`);
+    check(presetOk, 'Préréglages de pinceau : Calligraphie appliquée et enregistrement d’un préréglage perso');
+    const symOk = await js(`(() => {
+      const d = KS.createDoc({ name: 'TestSym', width: 400, height: 300, background: 'white' });
+      KS.addDoc(d); KS.view.setZoom(1); KS.view.center();
+      KS.setFG({ r: 10, g: 180, b: 30 });
+      const b = KS.tools.byId.brush;
+      Object.assign(b.o, { size: 16, hardness: 100, opacity: 100, flow: 100, roundness: 100, angle: 0, scatter: 0, sizeJitter: 0, angleJitter: 0, smoothing: 0, pullString: false });
+      d.symmetry = { mode: 'v', x: null, y: null, count: 6 };
+      b.down({ x: 120, y: 150, pressure: 1, shift: false, alt: false, ctrl: false }, d);
+      b.up({ x: 120, y: 150, pressure: 1, shift: false, alt: false, ctrl: false }, d);
+      const mir = KS.util.getData(d.active.canvas, { x: 280, y: 150, w: 1, h: 1 }).data;
+      d.symmetry = { mode: 'radial', x: 200, y: 150, count: 4 };
+      KS.setFG({ r: 220, g: 20, b: 20 });
+      b.down({ x: 260, y: 150, pressure: 1, shift: false, alt: false, ctrl: false }, d);
+      b.up({ x: 260, y: 150, pressure: 1, shift: false, alt: false, ctrl: false }, d);
+      const r1 = KS.util.getData(d.active.canvas, { x: 200, y: 210, w: 1, h: 1 }).data;
+      const r2 = KS.util.getData(d.active.canvas, { x: 140, y: 150, w: 1, h: 1 }).data;
+      const r3 = KS.util.getData(d.active.canvas, { x: 200, y: 90, w: 1, h: 1 }).data;
+      d.symmetry.mode = 'off';
+      return mir[1] > 150 && mir[0] < 40 && r1[0] > 180 && r2[0] > 180 && r3[0] > 180;
+    })()`);
+    check(symOk, 'Symétrie de pinceau : miroir vertical et radiale (4 axes)');
+    const pullOk = await js(`(() => {
+      const d = KS.createDoc({ name: 'TestFicelle', width: 400, height: 300, background: 'white' });
+      KS.addDoc(d); KS.view.setZoom(1); KS.view.center();
+      KS.setFG({ r: 0, g: 0, b: 0 });
+      const b = KS.tools.byId.brush;
+      Object.assign(b.o, { size: 12, hardness: 100, opacity: 100, flow: 100, smoothing: 50, pullString: true, roundness: 100, scatter: 0, sizeJitter: 0, angleJitter: 0 });
+      b.down({ x: 100, y: 150, pressure: 1, shift: false, alt: false, ctrl: false }, d);
+      b.move({ x: 115, y: 150, pressure: 1, shift: false, alt: false, ctrl: false }, d);
+      const stayed = Math.abs(b.lazy.x - 100) < 0.01;
+      b.move({ x: 220, y: 150, pressure: 1, shift: false, alt: false, ctrl: false }, d);
+      const pulledX = b.lazy.x;
+      b.up({ x: 220, y: 150, pressure: 1, shift: false, alt: false, ctrl: false }, d);
+      const endNotWhipped = KS.util.getData(d.active.canvas, { x: 218, y: 150, w: 1, h: 1 }).data[0] === 255;
+      const midPainted = KS.util.getData(d.active.canvas, { x: Math.round(pulledX), y: 150, w: 1, h: 1 }).data[0] < 40;
+      b.o.pullString = false;
+      return stayed && pulledX > 150 && pulledX < 190 && endNotWhipped && midPainted;
+    })()`);
+    check(pullOk, 'Lissage ficelle tirée : maintien dans le rayon, suivi tendu et arrêt net au relâchement');
+    const gradMaskOk = await js(`(() => {
+      const d = KS.createDoc({ name: 'TestGradMasque', width: 200, height: 200, background: 'white' });
+      KS.addDoc(d); KS.view.setZoom(1); KS.view.center();
+      const L = d.active; L.addMask(d, 'reveal'); L.editMask = true;
+      KS.setFG({ r: 0, g: 0, b: 0 }); KS.setBG({ r: 255, g: 255, b: 255 });
+      KS.tools.select('gradient');
+      const g = KS.tools.byId.gradient;
+      g.o.preset = 'fgbg'; g.o.type = 'linear'; g.o.opacity = 100; g.o.blend = 'normal'; g.o.reverse = false;
+      g.down({ x: 0, y: 100, shift: false }, d);
+      g.move({ x: 200, y: 100, shift: false }, d);
+      g.preRender();
+      const liveLeft = KS.util.getData(L.mask.canvas, { x: 5, y: 100, w: 1, h: 1 }).data[0];
+      g.cancel(d);
+      const afterCancel = KS.util.getData(L.mask.canvas, { x: 5, y: 100, w: 1, h: 1 }).data[0];
+      g.down({ x: 0, y: 100, shift: false }, d);
+      g.move({ x: 200, y: 100, shift: false }, d);
+      g.preRender();
+      g.up({ x: 200, y: 100, shift: false }, d);
+      const committed = KS.util.getData(L.mask.canvas, { x: 5, y: 100, w: 1, h: 1 }).data[0];
+      d.history.undo();
+      const afterUndo = KS.util.getData(L.mask.canvas, { x: 5, y: 100, w: 1, h: 1 }).data[0];
+      return liveLeft < 30 && afterCancel === 255 && committed < 30 && afterUndo === 255;
+    })()`);
+    check(gradMaskOk, 'Dégradé sur masque : aperçu en direct, annulation (cancel) et Ctrl+Z exacts');
+    check(!wrfWarnings.length, 'Aucun avertissement Chromium willReadFrequently' + (wrfWarnings.length ? ' (' + wrfWarnings.length + ')' : ''));
     const visibleErrors = errors.filter(e => !/favicon|ResizeObserver/.test(e));
     check(!visibleErrors.length, 'Aucune erreur dans la console' + (visibleErrors.length ? ' : ' + visibleErrors.slice(0, 3).join(' | ') : ''));
     if (process.env.RETOUCHE_SHOT) {

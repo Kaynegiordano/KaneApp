@@ -558,7 +558,7 @@ body.no-panels #dock, body.no-panels #toolbar, body.no-panels #optionsbar { disp
 body.no-dock #dock { display: none; }
 body.screen-full #dock, body.screen-full #toolbar, body.screen-full #optionsbar, body.screen-full #titlebar, body.screen-full #statusbar, body.screen-full #tabs { display: none; }
 /* sélecteur de forme (clic droit avec un outil de pinceau) */
-.brush-picker { position: fixed; z-index: 60; width: 270px; padding: 12px 12px 10px; border: 1px solid var(--border-2); border-radius: 12px; background: var(--panel); box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 8px; }
+.brush-picker { position: fixed; z-index: 60; width: 296px; max-height: calc(100vh - 20px); overflow-y: auto; padding: 12px 12px 10px; border: 1px solid var(--border-2); border-radius: 12px; background: var(--panel); box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 8px; }
 .brush-picker .bp-head { display: flex; align-items: center; justify-content: space-between; font: 600 12.5px var(--ui); }
 .brush-picker .bp-tips { display: grid; grid-template-columns: repeat(6, 1fr); gap: 5px; }
 .brush-picker .bp-tip { height: 38px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); display: grid; place-items: center; cursor: pointer; padding: 0; }
@@ -566,6 +566,19 @@ body.screen-full #dock, body.screen-full #toolbar, body.screen-full #optionsbar,
 .brush-picker .bp-tip.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
 .brush-picker .bp-tip i { display: block; border-radius: 50%; }
 .brush-picker .bp-tip small { font: 500 9.5px var(--ui); color: var(--muted); margin-top: -3px; }
+.brush-picker .bp-sec { display: flex; flex-direction: column; gap: 5px; padding-top: 4px; border-top: 1px solid var(--border); }
+.brush-picker .bp-sec-title { font: 600 11px var(--ui); color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.brush-picker .bp-presets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
+.brush-picker .bp-preset { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 5px 4px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text); cursor: pointer; font: 500 10.5px var(--ui); overflow: hidden; }
+.brush-picker .bp-preset:hover { border-color: var(--accent); }
+.brush-picker .bp-preset.custom { border-style: dashed; }
+.brush-picker .bp-preset.add svg { width: 14px; height: 14px; color: var(--accent-2); }
+.brush-picker .bp-preset span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.brush-picker .bp-dyn { border-top: 1px solid var(--border); padding-top: 6px; }
+.brush-picker .bp-dyn > summary { cursor: pointer; font: 600 11.5px var(--ui); color: var(--text); user-select: none; list-style: none; display: flex; align-items: center; justify-content: space-between; }
+.brush-picker .bp-dyn > summary::after { content: '▸'; font-size: 11px; color: var(--muted); transition: transform .15s; }
+.brush-picker .bp-dyn[open] > summary::after { transform: rotate(90deg); }
+.brush-picker .bp-dyn-body { display: flex; flex-direction: column; gap: 7px; padding-top: 8px; }
 .brush-picker .bp-more { align-self: flex-start; font-size: 11.5px; }
 .brush-picker .param { grid-template-columns: 1fr 58px; gap: 2px 8px; margin: 0; }
 .brush-picker .param .pl { grid-column: 1 / -1; font-size: 11.5px; }

@@ -45,18 +45,47 @@
     x.drawImage(src, 0, 0);
     target.after && target.after();
   }
+  function symmetryCtl(doc) {
+    return {
+      type: 'custom', render: () => {
+        const d = doc || KS.state.doc;
+        const sym = d ? (d.symmetry || (d.symmetry = { mode: 'off', x: null, y: null, count: 6 })) : { mode: 'off', count: 6 };
+        const sel = ui.select([
+          ['off', 'Aucune'], ['v', 'Verticale'], ['h', 'Horizontale'], ['vh', '4 axes'],
+          ['radial', 'Radiale'], ['kaleido', 'Kaléidoscope'],
+        ], sym.mode || 'off', v => {
+          if (!d) return;
+          d.symmetry = { ...sym, mode: v };
+          T.renderOptions();
+          KS.requestRender();
+        });
+        const kids = [h('span.opt-label', { text: 'Symétrie' }), sel];
+        if (d && (sym.mode === 'radial' || sym.mode === 'kaleido')) {
+          kids.push(ui.scrub({
+            label: 'Axes', value: sym.count || 6, min: 2, max: sym.mode === 'kaleido' ? 12 : 16,
+            onInput: v => { d.symmetry.count = Math.round(v); KS.requestRender(); },
+          }));
+        }
+        return h('div.opt-group', ...kids);
+      },
+    };
+  }
+
   function brushTool(cfg) {
+    const shapeDefaults = cfg.aliased ? {} : { roundness: 100, angle: 0, followAngle: false, scatter: 0, sizeJitter: 0, angleJitter: 0 };
     const tool = T.register({
       id: cfg.id, name: cfg.name, icon: cfg.icon, shortcut: cfg.shortcut, cursor: 'none', altPicks: cfg.mode !== 'erase',
-      defaults: Object.assign({ size: 30, hardness: cfg.aliased ? null : 80, opacity: 100, flow: 100, smoothing: 10, spacing: 8, pressureSize: true, pressureOpacity: false }, cfg.mode === 'paint' ? { blend: 'normal' } : {}, cfg.defaults || {}),
-      options() {
+      defaults: Object.assign({ size: 30, hardness: cfg.aliased ? null : 80, opacity: 100, flow: 100, smoothing: 10, pullString: false, spacing: 8, pressureSize: true, pressureOpacity: false }, shapeDefaults, cfg.mode === 'paint' ? { blend: 'normal' } : {}, cfg.defaults || {}),
+      options(doc) {
         return [
           { type: 'brush' }, { type: 'sep' },
           cfg.mode === 'erase' ? { type: 'select', id: 'emode', label: 'Mode', options: [['brush', 'Pinceau'], ['pencil', 'Crayon']] } : { type: 'blend', id: 'blend', label: 'Mode' },
           { type: 'scrub', id: 'opacity', label: 'Opacité', min: 1, max: 100, unit: '%' },
           { type: 'scrub', id: 'flow', label: 'Flux', min: 1, max: 100, unit: '%' },
           { type: 'scrub', id: 'smoothing', label: 'Lissage', min: 0, max: 100, unit: '%' },
+          { type: 'check', id: 'pullString', label: 'Ficelle', title: 'Mode ficelle tirée : la pointe suit le curseur au bout d’un fil pour des courbes et angles nets' },
           { type: 'scrub', id: 'spacing', label: 'Pas', min: 1, max: 200, unit: '%' },
+          { type: 'sep' }, symmetryCtl(doc),
           { type: 'sep' }, pressureBtns(this),
         ];
       },
@@ -74,19 +103,42 @@
         this.token = lazy ? null : T.beginHist(target);
         this.stroke = new KS.Brush.Stroke({
           doc, target, size: this.o.size, hardness: aliased ? 1 : (this.o.hardness ?? 100) / 100, opacity: this.o.opacity / 100, flow: this.o.flow / 100,
-          spacing: this.o.spacing / 100, color, mode, blend: mode === 'paint' ? (this.o.blend || 'normal') : 'normal', aliased, pressureSize: this.o.pressureSize, pressureOpacity: this.o.pressureOpacity,
+          spacing: this.o.spacing / 100, color, mode, blend: mode === 'paint' ? (this.o.blend || 'normal') : 'normal', aliased,
+          roundness: aliased ? 1 : (this.o.roundness ?? 100) / 100,
+          angle: aliased ? 0 : (this.o.angle ?? 0),
+          followAngle: !aliased && !!this.o.followAngle,
+          scatter: aliased ? 0 : (this.o.scatter ?? 0) / 100,
+          sizeJitter: aliased ? 0 : (this.o.sizeJitter ?? 0) / 100,
+          angleJitter: aliased ? 0 : (this.o.angleJitter ?? 0) / 100,
+          symmetry: doc.symmetryState ? doc.symmetryState() : null,
+          pressureSize: this.o.pressureSize, pressureOpacity: this.o.pressureOpacity,
           direct: target.gray, lockAlpha: L && L.lockAlpha && mode !== 'erase',
         });
         const p = { x: ev.x, y: ev.y, pressure: ev.pressure };
         if (ev.shift && this.lastPoint && this.lastDoc === doc) { this.stroke.start(this.lastPoint); this.stroke.move(p); }
         else this.stroke.start(p);
         this.lazy = { ...p };
+        this.cursorPt = { ...p };
         this.afterDab(doc);
       },
       move(ev, doc) {
         if (!this.stroke) return;
-        const s = this.o.smoothing / 100 * 0.88;
         const p = { x: ev.x, y: ev.y, pressure: ev.pressure };
+        this.cursorPt = { ...p };
+        if (this.o.smoothing > 0 && this.o.pullString) {
+          const R = Math.max(2, (this.o.smoothing * 0.85) / U.clamp(V.zoom || 1, 0.25, 4));
+          const dx = p.x - this.lazy.x, dy = p.y - this.lazy.y, d = Math.hypot(dx, dy);
+          if (d > R) {
+            const step = d - R;
+            this.lazy.x += (dx / d) * step;
+            this.lazy.y += (dy / d) * step;
+            this.lazy.pressure = p.pressure;
+            this.stroke.move({ ...this.lazy });
+          }
+          this.afterDab(doc);
+          return;
+        }
+        const s = this.o.smoothing / 100 * 0.88;
         if (s > 0) { this.lazy.x += (p.x - this.lazy.x) * (1 - s); this.lazy.y += (p.y - this.lazy.y) * (1 - s); this.lazy.pressure = p.pressure; }
         else this.lazy = p;
         this.stroke.move({ ...this.lazy });
@@ -106,13 +158,13 @@
       up(ev, doc) {
         if (!this.stroke) return;
         const st = this.stroke;
-        if (this.o.smoothing > 0) st.move({ x: ev.x, y: ev.y, pressure: this.lazy.pressure });
+        if (this.o.smoothing > 0 && !this.o.pullString) st.move({ x: ev.x, y: ev.y, pressure: this.lazy.pressure });
         const t = this.target;
         const docRect = st.rect ? { x: st.rect.x + t.ox, y: st.rect.y + t.oy, w: st.rect.w, h: st.rect.h } : null;
         const outsideSel = doc.selection.bounds && docRect && !U.rectIntersect(docRect, doc.selection.bounds);
         if (outsideSel && !st.direct) {
           if (t.layer) { t.layer.override = null; t.layer.touch(); }
-          this.stroke = null; this.target = null; this.token = null; this.needPreview = false;
+          this.stroke = null; this.target = null; this.token = null; this.needPreview = false; this.cursorPt = null; this.lazy = null;
           KS.toast('Trait hors de la sélection active (Ctrl+D pour désélectionner)', 'info', 2600);
           doc.changed();
           return;
@@ -124,18 +176,47 @@
         if (t.layer) { t.layer.override = null; t.layer.touch(); }
         if (this.token) T.commitHist(doc, t, this.token, rect, cfg.histName, cfg.icon);
         else if (cr) { KS.Hist.commitRect(doc, cfg.histName, t.layer, cr, beforeRect, cfg.icon); KS.emit('layer-pixels', doc); }
-        this.lastPoint = { x: ev.x, y: ev.y, pressure: ev.pressure }; this.lastDoc = doc;
-        this.stroke = null; this.target = null; this.token = null; this.needPreview = false;
+        const endPt = this.o.smoothing > 0 && this.o.pullString && this.lazy ? { ...this.lazy } : { x: ev.x, y: ev.y, pressure: ev.pressure };
+        this.lastPoint = endPt; this.lastDoc = doc;
+        this.stroke = null; this.target = null; this.token = null; this.needPreview = false; this.cursorPt = null; this.lazy = null;
         doc.changed(rect ? { x: rect.x + t.ox, y: rect.y + t.oy, w: rect.w, h: rect.h } : undefined);
       },
       cancel(doc) {
         if (this.stroke?.direct && this.token) restoreDirect(this.target, this.token);
         if (this.target?.layer) { this.target.layer.override = null; this.target.layer.touch(); }
-        this.stroke = null; this.target = null; this.token = null; this.needPreview = false;
+        this.stroke = null; this.target = null; this.token = null; this.needPreview = false; this.cursorPt = null; this.lazy = null;
         doc?.changed();
       },
       key(e) { return brushKeys(this, e); },
-      overlay(ctx) { T.drawBrushCursor(ctx, this.o.size); },
+      overlay(ctx, _V, doc) {
+        const sym = doc?.symmetryState ? doc.symmetryState() : null;
+        const aliased = cfg.aliased || (cfg.mode === 'erase' && this.o.emode === 'pencil');
+        const cOpts = {
+          roundness: aliased ? 100 : (this.o.roundness ?? 100),
+          angle: aliased ? 0 : (this.o.angle ?? 0),
+          symmetry: sym,
+        };
+        if (this.stroke && this.lazy) { cOpts.x = this.lazy.x; cOpts.y = this.lazy.y; }
+        T.drawBrushCursor(ctx, this.o.size, cOpts);
+        if (this.stroke && this.lazy && this.cursorPt && this.o.smoothing > 0) {
+          const a = V.toScreen(this.lazy.x, this.lazy.y), b = V.toScreen(this.cursorPt.x, this.cursorPt.y);
+          ctx.save();
+          if (this.o.pullString) {
+            const R = Math.max(2, (this.o.smoothing * 0.85) / U.clamp(V.zoom || 1, 0.25, 4)) * V.zoom;
+            ctx.beginPath(); ctx.arc(a.x, a.y, R, 0, Math.PI * 2);
+            ctx.setLineDash([4, 4]); ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(47,111,219,0.55)'; ctx.stroke();
+            ctx.setLineDash([]);
+          }
+          if (Math.hypot(b.x - a.x, b.y - a.y) > 1.5) {
+            ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y);
+            ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,0.45)'; ctx.stroke();
+            ctx.lineWidth = 1.4; ctx.strokeStyle = V.colors?.accent || '#3d7cf0'; ctx.stroke();
+            ctx.beginPath(); ctx.arc(b.x, b.y, 3, 0, Math.PI * 2);
+            ctx.fillStyle = '#fff'; ctx.fill(); ctx.lineWidth = 1.2; ctx.strokeStyle = V.colors?.accent || '#3d7cf0'; ctx.stroke();
+          }
+          ctx.restore();
+        }
+      },
     });
     return tool;
   }
@@ -304,7 +385,7 @@
     }
     if (g) { ctx.fillStyle = g; ctx.fillRect(0, 0, W, H); return; }
     // losange : calcul pixel par pixel
-    const lut = U.canvas(256, 1), lx = lut.getContext('2d'), lg = lx.createLinearGradient(0, 0, 256, 0);
+    const lut = U.canvas(256, 1), lx = lut.getContext('2d', { willReadFrequently: true }), lg = lx.createLinearGradient(0, 0, 256, 0);
     add(lg, st); lx.fillStyle = lg; lx.fillRect(0, 0, 256, 1);
     const L = lx.getImageData(0, 0, 256, 1).data, img = ctx.createImageData(W, H), p = img.data;
     const ang = Math.atan2(b.y - a.y, b.x - a.x), cs = Math.cos(-ang), sn = Math.sin(-ang);
@@ -340,6 +421,7 @@
       this.target = target; this.a = { x: ev.x, y: ev.y }; this.b = this.a;
       this.buf = U.canvas(target.canvas.width, target.canvas.height);
       this.tmp = U.canvas(1, 1);
+      this.beforeGray = target.gray ? U.copyCanvas(target.canvas) : null;
     },
     move(ev, doc) {
       if (!this.target) return;
@@ -357,30 +439,62 @@
       if (doc.selection.mask) doc.selection.clip(g, t.ox, t.oy);
       const x = into.getContext('2d');
       x.globalAlpha = this.o.opacity / 100;
-      x.globalCompositeOperation = t.layer && t.layer.lockAlpha ? 'source-atop' : KS.blendOp(this.o.blend);
+      x.globalCompositeOperation = t.layer && t.layer.lockAlpha && !t.gray ? 'source-atop' : KS.blendOp(this.o.blend);
       x.drawImage(g, 0, 0);
       x.globalAlpha = 1; x.globalCompositeOperation = 'source-over';
     },
     preRender() {
-      if (!this.target || !this.need || this.target.gray) return;
+      if (!this.target || !this.need) return;
       this.need = false;
-      const t = this.target, c = U.fitCanvas(this.tmp, t.canvas.width, t.canvas.height);
+      const t = this.target;
+      if (t.gray) {
+        if (this.beforeGray) {
+          const x = t.canvas.getContext('2d');
+          x.globalCompositeOperation = 'source-over'; x.globalAlpha = 1;
+          x.clearRect(0, 0, t.canvas.width, t.canvas.height);
+          x.drawImage(this.beforeGray, 0, 0);
+        }
+        this.compose(t.canvas);
+        if (t.after) t.after();
+        return;
+      }
+      const c = U.fitCanvas(this.tmp, t.canvas.width, t.canvas.height);
       c.getContext('2d').drawImage(t.canvas, 0, 0);
       this.compose(c);
       t.layer.override = { canvas: c, x: t.ox, y: t.oy };
     },
     up(ev, doc) {
       const t = this.target; if (!t) return;
-      this.target = null;
+      const beforeGray = this.beforeGray;
+      this.target = null; this.beforeGray = null; this.need = false;
+      if (t.gray && beforeGray) {
+        const x = t.canvas.getContext('2d');
+        x.clearRect(0, 0, t.canvas.width, t.canvas.height);
+        x.drawImage(beforeGray, 0, 0);
+      }
       if (t.layer) { t.layer.override = null; }
-      if (U.dist(this.a, this.b) < 1) { if (t.layer) t.layer.touch(); doc.changed(); return; }
+      if (U.dist(this.a, this.b) < 1) {
+        if (t.gray && t.after) t.after();
+        else if (t.layer) t.layer.touch();
+        doc.changed();
+        return;
+      }
       const tok = T.beginHist(t);
       this.target = t; this.compose(t.canvas); this.target = null;
       if (t.after) t.after(); else t.layer.touch();
       T.commitHist(doc, t, tok, null, 'Dégradé', 'gradient');
       doc.changed();
     },
-    cancel(doc) { if (this.target?.layer) { this.target.layer.override = null; this.target.layer.touch(); } this.target = null; this.need = false; doc?.changed(); },
+    cancel(doc) {
+      if (this.target?.gray && this.beforeGray) {
+        const x = this.target.canvas.getContext('2d');
+        x.clearRect(0, 0, this.target.canvas.width, this.target.canvas.height);
+        x.drawImage(this.beforeGray, 0, 0);
+        this.target.after && this.target.after();
+      }
+      if (this.target?.layer) { this.target.layer.override = null; this.target.layer.touch(); }
+      this.target = null; this.beforeGray = null; this.need = false; doc?.changed();
+    },
     overlay(ctx) {
       if (!this.target) return;
       const a = V.toScreen(this.a.x, this.a.y), b = V.toScreen(this.b.x, this.b.y);

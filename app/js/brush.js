@@ -41,6 +41,73 @@
     return c;
   }
 
+  // Dessine une empreinte (éventuellement elliptique et tournée) centrée en (cx, cy)
+  function drawTip(ctx, cx, cy, size, hardness, color, { aliased = false, roundness = 1, angle = 0 } = {}) {
+    const rd = U.clamp(Number.isFinite(roundness) ? roundness : 1, 0.05, 1);
+    const tp = tip(aliased ? Math.round(size) : size, hardness, color, aliased);
+    ctx.imageSmoothingEnabled = !aliased;
+    if (rd >= 0.99) {
+      if (aliased) ctx.drawImage(tp, Math.round(cx - size / 2) - 1, Math.round(cy - size / 2) - 1);
+      else ctx.drawImage(tp, cx - tp.width / 2, cy - tp.height / 2);
+      return tp;
+    }
+    ctx.save();
+    ctx.translate(cx, cy);
+    if (angle) ctx.rotate(angle);
+    ctx.scale(1, rd);
+    ctx.drawImage(tp, -tp.width / 2, -tp.height / 2);
+    ctx.restore();
+    return tp;
+  }
+
+  // Points symétriques pour une position document (x, y) et un angle d'empreinte (radians)
+  function symmetryPoints(x, y, ang, sym) {
+    if (!sym || !sym.mode || sym.mode === 'off') return [{ x, y, ang }];
+    const cx = Number.isFinite(sym.x) ? sym.x : 0;
+    const cy = Number.isFinite(sym.y) ? sym.y : 0;
+    const dx = x - cx, dy = y - cy;
+    switch (sym.mode) {
+      case 'v': return [{ x, y, ang }, { x: cx - dx, y, ang: Math.PI - ang }];
+      case 'h': return [{ x, y, ang }, { x, y: cy - dy, ang: -ang }];
+      case 'vh': return [
+        { x, y, ang },
+        { x: cx - dx, y, ang: Math.PI - ang },
+        { x, y: cy - dy, ang: -ang },
+        { x: cx - dx, y: cy - dy, ang: ang + Math.PI },
+      ];
+      case 'radial': {
+        const n = U.clamp(Math.round(sym.count || 6), 2, 24), out = [];
+        for (let i = 0; i < n; i++) {
+          const a = i * Math.PI * 2 / n, ca = Math.cos(a), sa = Math.sin(a);
+          out.push({ x: cx + dx * ca - dy * sa, y: cy + dx * sa + dy * ca, ang: ang + a });
+        }
+        return out;
+      }
+      case 'kaleido': {
+        const n = U.clamp(Math.round(sym.count || 6), 2, 16), out = [];
+        for (let i = 0; i < n; i++) {
+          const a = i * Math.PI * 2 / n, ca = Math.cos(a), sa = Math.sin(a);
+          out.push({ x: cx + dx * ca - dy * sa, y: cy + dx * sa + dy * ca, ang: ang + a });
+          out.push({ x: cx - dx * ca - dy * sa, y: cy - dx * sa + dy * ca, ang: Math.PI - ang + a });
+        }
+        return out;
+      }
+    }
+    return [{ x, y, ang }];
+  }
+
+  // Préréglages intégrés de formes et dynamiques de pinceau
+  const PRESETS = [
+    { id: 'hard-round', name: 'Rond dur', opts: { size: 24, hardness: 100, roundness: 100, angle: 0, followAngle: false, spacing: 8, scatter: 0, sizeJitter: 0, angleJitter: 0, flow: 100, smoothing: 10, pullString: false } },
+    { id: 'soft-round', name: 'Rond doux', opts: { size: 60, hardness: 0, roundness: 100, angle: 0, followAngle: false, spacing: 8, scatter: 0, sizeJitter: 0, angleJitter: 0, flow: 100, smoothing: 10, pullString: false } },
+    { id: 'airbrush', name: 'Aérographe', opts: { size: 90, hardness: 0, roundness: 100, angle: 0, followAngle: false, spacing: 6, scatter: 0, sizeJitter: 0, angleJitter: 0, flow: 25, opacity: 100, smoothing: 15, pullString: false } },
+    { id: 'calligraphy', name: 'Calligraphie', opts: { size: 36, hardness: 95, roundness: 28, angle: 325, followAngle: false, spacing: 4, scatter: 0, sizeJitter: 0, angleJitter: 0, flow: 100, smoothing: 25, pullString: false } },
+    { id: 'flat', name: 'Pinceau plat', opts: { size: 48, hardness: 85, roundness: 35, angle: 0, followAngle: true, spacing: 6, scatter: 0, sizeJitter: 0, angleJitter: 0, flow: 85, smoothing: 20, pullString: false } },
+    { id: 'charcoal', name: 'Fusain / Grain', opts: { size: 34, hardness: 65, roundness: 55, angle: 20, followAngle: false, spacing: 18, scatter: 25, sizeJitter: 35, angleJitter: 60, flow: 75, smoothing: 10, pullString: false } },
+    { id: 'splatter', name: 'Éclaboussures', opts: { size: 18, hardness: 90, roundness: 75, angle: 0, followAngle: false, spacing: 95, scatter: 140, sizeJitter: 70, angleJitter: 100, flow: 90, smoothing: 0, pullString: false } },
+    { id: 'inker', name: 'Encre précise', opts: { size: 10, hardness: 100, roundness: 100, angle: 0, followAngle: false, spacing: 4, scatter: 0, sizeJitter: 0, angleJitter: 0, flow: 100, smoothing: 45, pullString: true } },
+  ];
+
   // Poids du pinceau (0..1) à la distance relative t = d / r
   function weight(t, h) {
     if (t >= 1) return 0;
@@ -69,7 +136,8 @@
   }
 
   class Stroke {
-    // o : { doc, target, size, hardness, opacity, flow, spacing, color, mode, aliased,
+    // o : { doc, target, size, hardness, opacity, flow, spacing, color, mode, blend, aliased,
+    //       roundness, angle, followAngle, scatter, sizeJitter, angleJitter, symmetry,
     //       pressureSize, pressureOpacity, direct, cloneSource, cloneOffset, lockAlpha }
     constructor(o) {
       Object.assign(this, o);
@@ -77,6 +145,14 @@
       this.rect = null;
       this.last = null;
       this.rest = 0;
+      this.dirAngle = null;
+      this.roundness = U.clamp(Number.isFinite(o.roundness) ? o.roundness : 1, 0.1, 1);
+      this.baseAngle = (Number.isFinite(o.angle) ? o.angle : 0) * Math.PI / 180;
+      this.followAngle = !!o.followAngle;
+      this.scatter = U.clamp(Number.isFinite(o.scatter) ? o.scatter : 0, 0, 2);
+      this.sizeJitter = U.clamp(Number.isFinite(o.sizeJitter) ? o.sizeJitter : 0, 0, 1);
+      this.angleJitter = U.clamp(Number.isFinite(o.angleJitter) ? o.angleJitter : 0, 0, 1);
+      this.symmetry = o.symmetry && o.symmetry.mode && o.symmetry.mode !== 'off' ? o.symmetry : null;
       this.sel = o.doc.selection.mask && !o.ignoreSelection ? o.doc.selection.mask : null;
       if (!this.direct) {
         const P = takeBuffers(this.t.canvas.width, this.t.canvas.height, !!this.sel);
@@ -93,6 +169,7 @@
       const pr = Number.isFinite(p.pressure) ? U.clamp(p.pressure, 0.05, 1) : 1;
       this.last = { x: p.x, y: p.y, pressure: pr };
       this.rest = 0;
+      this.dirAngle = null;
       this.dab(p.x, p.y, pr);
     }
     move(p) {
@@ -103,6 +180,7 @@
       if (!a) return this.start(np);
       const dx = np.x - a.x, dy = np.y - a.y, dist = Math.hypot(dx, dy);
       if (dist < 1e-6) { this.last = np; return; }
+      this.dirAngle = Math.atan2(dy, dx);
       const stepFor = pv => Math.max(0.5, this.size * (this.pressureSize ? Math.max(0.1, pv) : 1) * this.spacing);
       let s = stepFor(pr), t = Math.max(0, s - this.rest);
       if (dist < t) { this.rest += dist; this.last = np; return; }
@@ -119,47 +197,57 @@
     dab(x, y, pr) {
       if (!Number.isFinite(x) || !Number.isFinite(y)) return;
       pr = Number.isFinite(pr) ? U.clamp(pr, 0.05, 1) : 1;
-      const size = Math.max(0.5, this.size * (this.pressureSize ? Math.max(0.05, pr) : 1));
+      let size = Math.max(0.5, this.size * (this.pressureSize ? Math.max(0.05, pr) : 1));
+      if (this.sizeJitter > 0) size = Math.max(0.5, size * (1 - Math.random() * this.sizeJitter));
       const alpha = U.clamp(this.flow * (this.pressureOpacity ? pr : 1), 0, 1);
+      let sx = x, sy = y;
+      if (this.scatter > 0) {
+        const sa = Math.random() * Math.PI * 2, sr = Math.random() * this.scatter * size;
+        sx += Math.cos(sa) * sr; sy += Math.sin(sa) * sr;
+      }
+      let ang = this.baseAngle + (this.followAngle && this.dirAngle != null ? this.dirAngle : 0);
+      if (this.angleJitter > 0) ang += (Math.random() - 0.5) * Math.PI * 2 * this.angleJitter;
+      const pts = symmetryPoints(sx, sy, ang, this.symmetry);
+      for (const pt of pts) this._stamp(pt.x, pt.y, size, alpha, pt.ang);
+    }
+    _stamp(x, y, size, alpha, ang) {
       const tx = x - this.t.ox, ty = y - this.t.oy;
       const r = size / 2;
       let dx = tx - r, dy = ty - r;
       if (this.aliased) { dx = Math.round(dx); dy = Math.round(dy); }
-      const box = { x: Math.floor(dx) - 1, y: Math.floor(dy) - 1, w: Math.ceil(size) + 3, h: Math.ceil(size) + 3 };
+      const box = { x: Math.floor(dx) - 2, y: Math.floor(dy) - 2, w: Math.ceil(size) + 5, h: Math.ceil(size) + 5 };
       this.rect = U.rectUnion(this.rect, box);
       // zones touchées depuis le dernier aperçu / la dernière recomposition (coordonnées du calque)
       this.dirtyPreview = U.rectUnion(this.dirtyPreview, box);
       this.dirtyChange = U.rectUnion(this.dirtyChange, box);
       if (this.mode === 'clone') return this._dabClone(tx, ty, size, alpha, dx, dy);
-      const tp = tip(this.aliased ? Math.round(size) : size, this.hardness, this.css, this.aliased);
       const ctx = this.direct ? this.t.canvas.getContext('2d') : this.bctx;
+      const tipOpts = { aliased: this.aliased, roundness: this.roundness, angle: ang };
       if (this.direct) {
         // directement sur la cible (masques) : on rogne l'empreinte à la sélection
-        const px = dx - (tp.width - size) / 2, py = dy - (tp.width - size) / 2;
         ctx.globalAlpha = U.clamp(alpha * this.opacity, 0, 1);
         ctx.globalCompositeOperation = 'source-over';
         if (this.sel) {
-          const S = tp.width;
-          if (!this._ds || this._ds.width !== S || this._ds.height !== S) this._ds = U.canvas(S, S);
+          const S = Math.ceil(size) + 4;
+          if (!this._ds || this._ds.width < S || this._ds.height < S) this._ds = U.canvas(S, S);
           const small = this._ds, sx = small.getContext('2d');
+          const px = tx - S / 2, py = ty - S / 2;
           sx.globalCompositeOperation = 'source-over';
           sx.clearRect(0, 0, S, S);
-          sx.drawImage(tp, 0, 0);
+          drawTip(sx, S / 2, S / 2, size, this.hardness, this.css, tipOpts);
           sx.globalCompositeOperation = 'destination-in';
           sx.drawImage(this.sel, -(px + this.t.ox), -(py + this.t.oy));
           sx.globalCompositeOperation = 'source-over';
-          ctx.drawImage(small, px, py);
+          ctx.drawImage(small, 0, 0, S, S, px, py, S, S);
         } else {
-          ctx.drawImage(tp, px, py);
+          drawTip(ctx, tx, ty, size, this.hardness, this.css, tipOpts);
         }
         ctx.globalAlpha = 1;
         this.dirtyMove = U.rectUnion(this.dirtyMove, box);
         return;
       }
       ctx.globalAlpha = alpha;
-      ctx.imageSmoothingEnabled = !this.aliased;
-      if (this.aliased) ctx.drawImage(tp, dx - 1, dy - 1);
-      else ctx.drawImage(tp, dx - (tp.width - size) / 2, dy - (tp.width - size) / 2, tp.width * (size / Math.max(1, size)), tp.height * (size / Math.max(1, size)));
+      drawTip(ctx, tx, ty, size, this.hardness, this.css, tipOpts);
       ctx.globalAlpha = 1;
     }
     _dabClone(tx, ty, size, alpha, dx, dy) {
@@ -269,5 +357,5 @@
     }
   }
 
-  KS.Brush = { tip, weight, Stroke };
+  KS.Brush = { tip, drawTip, weight, symmetryPoints, PRESETS, Stroke };
 })();

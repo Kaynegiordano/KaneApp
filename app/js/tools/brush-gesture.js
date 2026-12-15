@@ -137,27 +137,59 @@
     } else {
       const p = V.toScreen(g.point.x, g.point.y), radius = Math.max(.5, g.tool.o.size * V.zoom / 2);
       const hardness = g.hasHardness ? g.tool.o.hardness / 100 : 1;
+      const rd = U.clamp(Number.isFinite(g.tool.o.roundness) ? g.tool.o.roundness / 100 : 1, 0.1, 1);
+      const ang = (Number.isFinite(g.tool.o.angle) ? g.tool.o.angle : 0) * Math.PI / 180;
       const alpha = g.mode === 'opacity' ? .7 * g.tool.o.opacity / 100 : .5;
-      ctx.beginPath(); ctx.arc(p.x, p.y, radius, 0, Math.PI * 2);
       const tint = g.mode === 'opacity' ? KS.state.fg : { r: 239, g: 68, b: 68 }, rgba = a => `rgba(${tint.r},${tint.g},${tint.b},${a})`;
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      if (rd < 0.99) { if (ang) ctx.rotate(ang); ctx.scale(1, rd); }
+      ctx.beginPath(); ctx.arc(0, 0, radius, 0, Math.PI * 2);
       if (hardness >= .99) ctx.fillStyle = rgba(alpha * .9);
       else {
-        const gradient = ctx.createRadialGradient(p.x, p.y, radius * hardness, p.x, p.y, radius);
+        const gradient = ctx.createRadialGradient(0, 0, radius * hardness, 0, 0, radius);
         gradient.addColorStop(0, rgba(alpha)); gradient.addColorStop(1, rgba(0)); ctx.fillStyle = gradient;
       }
-      ctx.fill(); ctx.lineWidth = 2.5; ctx.strokeStyle = 'rgba(0,0,0,.6)'; ctx.stroke();
+      ctx.fill();
+      ctx.restore();
+      ctx.beginPath();
+      if (rd < 0.99) ctx.ellipse(p.x, p.y, radius, Math.max(.5, radius * rd), ang, 0, Math.PI * 2);
+      else ctx.arc(p.x, p.y, radius, 0, Math.PI * 2);
+      ctx.lineWidth = 2.5; ctx.strokeStyle = 'rgba(0,0,0,.6)'; ctx.stroke();
       ctx.lineWidth = 1; ctx.strokeStyle = '#ffffff'; ctx.stroke();
     }
     ctx.restore();
   };
-  // Sélecteur de forme (clic droit) : taille, dureté, formes rondes de dure à douce, tailles courantes
+  // Sélecteur de forme (clic droit ou clic sur l'aperçu) : taille, dureté, préréglages, dynamique de forme
   let picker = null;
   G.closePicker = () => { if (picker) { picker.remove(); picker = null; document.removeEventListener('pointerdown', outside, true); } };
   const outside = e => { if (picker && !picker.contains(e.target)) G.closePicker(); };
+  function presetPreviewCanvas(opts) {
+    const cv = KS.h('canvas', { width: 28, height: 22 });
+    const x = cv.getContext('2d');
+    const col = getComputedStyle(document.body).getPropertyValue('--text').trim() || '#fff';
+    const hard = (opts.hardness ?? 100) / 100;
+    const rd = U.clamp((opts.roundness ?? 100) / 100, 0.15, 1);
+    const ang = ((opts.angle ?? 0) * Math.PI) / 180;
+    const sc = (opts.scatter ?? 0) / 100;
+    if (sc > 0.15) {
+      const pts = [[7, 13, 5], [14, 7, 4], [21, 15, 5.5], [12, 16, 3.5], [19, 8, 4]];
+      for (const [px, py, s] of pts) KS.Brush.drawTip(x, px, py, s, hard, col, { roundness: rd, angle: ang });
+    } else {
+      KS.Brush.drawTip(x, 14, 11, 16, hard, col, { roundness: rd, angle: ang });
+    }
+    return cv;
+  }
   G.picker = (tool, x, y, more) => {
     G.closePicker();
-    const h = KS.h, ui = KS.ui, hasH = Number.isFinite(tool.o.hardness);
+    const h = KS.h, ui = KS.ui, hasH = Number.isFinite(tool.o.hardness), hasShape = Number.isFinite(tool.o.roundness);
     const max = tool.id === 'quick-select' ? 800 : 2500;
+    const clampPos = () => {
+      if (!picker) return;
+      const r = picker.getBoundingClientRect();
+      picker.style.left = U.clamp(parseFloat(picker.style.left) || x + 4, 8, Math.max(8, innerWidth - r.width - 8)) + 'px';
+      picker.style.top = U.clamp(parseFloat(picker.style.top) || y + 4, 8, Math.max(8, innerHeight - r.height - 8)) + 'px';
+    };
     const set = (k, v) => { T.setOpt(tool, k, v); T.refreshBrushCtl(tool); T.renderOptions(); sync(); KS.requestRender(); };
     const size = ui.paramRow({ id: 'size', label: 'Taille', min: 1, max, unit: 'px', log: true }, tool.o.size, v => set('size', Math.round(v)));
     const hard = hasH ? ui.paramRow({ id: 'hardness', label: 'Dureté', min: 0, max: 100, unit: '%' }, tool.o.hardness, v => set('hardness', Math.round(v))) : null;
@@ -173,18 +205,89 @@
       b.addEventListener('click', () => { set('size', v); size.set(v); });
       return b;
     }));
-    const moreBtn = KS.ui.btn('Autres actions…', () => { G.closePicker(); more(); }, '.small.bp-more');
+    let dynBlock = null, presetWrap = null, dynCtls = {};
+    const applyPreset = p => {
+      for (const [k, v] of Object.entries(p.opts || {})) if (k in tool.o) tool.o[k] = v;
+      T.saveOpts(tool); T.refreshBrushCtl(tool); T.renderOptions();
+      size.set(tool.o.size); hard?.set(tool.o.hardness);
+      dynCtls.roundness?.set(tool.o.roundness); dynCtls.angle?.set(tool.o.angle);
+      dynCtls.followAngle?.set(tool.o.followAngle); dynCtls.scatter?.set(tool.o.scatter);
+      dynCtls.sizeJitter?.set(tool.o.sizeJitter); dynCtls.angleJitter?.set(tool.o.angleJitter);
+      sync(); KS.requestRender();
+      G.flash(`Forme : ${p.name}`);
+    };
+    if (hasShape) {
+      const presetGrid = h('div.bp-presets');
+      const renderPresets = () => {
+        presetGrid.innerHTML = '';
+        const custom = Array.isArray(KS.prefs.brushPresets) ? KS.prefs.brushPresets : [];
+        const all = [...(KS.Brush.PRESETS || []), ...custom.map(p => ({ ...p, custom: true }))];
+        for (const p of all) {
+          const b = h('button.bp-preset' + (p.custom ? '.custom' : ''), {
+            type: 'button', 'data-preset': p.id,
+            title: p.name + (p.custom ? ' (clic droit pour supprimer)' : ''),
+          }, presetPreviewCanvas(p.opts), h('span', { text: p.name }));
+          b.addEventListener('click', () => applyPreset(p));
+          if (p.custom) {
+            b.addEventListener('contextmenu', e => {
+              e.preventDefault(); e.stopPropagation();
+              KS.prefs.brushPresets = custom.filter(x => x.id !== p.id);
+              KS.prefs.save(); renderPresets();
+            });
+          }
+          presetGrid.appendChild(b);
+        }
+        const addBtn = h('button.bp-preset.add', { type: 'button', title: 'Enregistrer la forme actuelle comme préréglage' },
+          h('span', { html: KS.icon('plus') }), h('span', { text: 'Enregistrer' }));
+        addBtn.addEventListener('click', () => {
+          const list = Array.isArray(KS.prefs.brushPresets) ? KS.prefs.brushPresets.slice() : [];
+          const id = 'user-' + Date.now();
+          const name = `Perso ${list.length + 1}`;
+          const keys = ['size', 'hardness', 'roundness', 'angle', 'followAngle', 'spacing', 'scatter', 'sizeJitter', 'angleJitter', 'flow', 'smoothing', 'pullString'];
+          const opts = {};
+          for (const k of keys) if (k in tool.o) opts[k] = tool.o[k];
+          list.push({ id, name, opts });
+          KS.prefs.brushPresets = list; KS.prefs.save();
+          renderPresets(); clampPos();
+          G.flash(`Préréglage enregistré : ${name}`);
+        });
+        presetGrid.appendChild(addBtn);
+      };
+      renderPresets();
+      presetWrap = h('div.bp-sec', h('div.bp-sec-title', { text: 'Préréglages' }), presetGrid);
+
+      const hasActiveDyn = (tool.o.roundness ?? 100) < 100 || (tool.o.scatter ?? 0) > 0 || (tool.o.sizeJitter ?? 0) > 0 || (tool.o.angleJitter ?? 0) > 0 || !!tool.o.followAngle;
+      dynCtls.roundness = ui.paramRow({ id: 'roundness', label: 'Arrondi', min: 10, max: 100, unit: '%' }, tool.o.roundness ?? 100, v => set('roundness', Math.round(v)));
+      dynCtls.angle = ui.paramRow({ id: 'angle', label: 'Angle', min: 0, max: 360, unit: '°' }, tool.o.angle ?? 0, v => set('angle', Math.round(v)));
+      dynCtls.followAngle = ui.check('Suivre la direction du tracé', !!tool.o.followAngle, v => set('followAngle', v));
+      dynCtls.scatter = ui.paramRow({ id: 'scatter', label: 'Dispersion', min: 0, max: 200, unit: '%' }, tool.o.scatter ?? 0, v => set('scatter', Math.round(v)));
+      dynCtls.sizeJitter = ui.paramRow({ id: 'sizeJitter', label: 'Variation de taille', min: 0, max: 100, unit: '%' }, tool.o.sizeJitter ?? 0, v => set('sizeJitter', Math.round(v)));
+      dynCtls.angleJitter = ui.paramRow({ id: 'angleJitter', label: 'Variation d’angle', min: 0, max: 100, unit: '%' }, tool.o.angleJitter ?? 0, v => set('angleJitter', Math.round(v)));
+      const resetDyn = ui.btn('Réinitialiser la forme', () => {
+        Object.assign(tool.o, { roundness: 100, angle: 0, followAngle: false, scatter: 0, sizeJitter: 0, angleJitter: 0 });
+        T.saveOpts(tool); T.refreshBrushCtl(tool); T.renderOptions();
+        dynCtls.roundness.set(100); dynCtls.angle.set(0); dynCtls.followAngle.set(false);
+        dynCtls.scatter.set(0); dynCtls.sizeJitter.set(0); dynCtls.angleJitter.set(0);
+        KS.requestRender();
+      }, '.small');
+      dynBlock = h('details.bp-dyn', hasActiveDyn ? { open: true } : null,
+        h('summary', { text: 'Forme & dynamique' }),
+        h('div.bp-dyn-body', dynCtls.roundness, dynCtls.angle, dynCtls.followAngle, dynCtls.scatter, dynCtls.sizeJitter, dynCtls.angleJitter, resetDyn));
+      dynBlock.addEventListener('toggle', () => setTimeout(clampPos));
+    }
+    const moreBtn = more ? KS.ui.btn('Autres actions…', () => { G.closePicker(); more(); }, '.small.bp-more') : null;
     picker = h('div.brush-picker', { role: 'dialog', 'aria-label': 'Forme de ' + tool.name },
-      h('div.bp-head', h('span', { text: tool.name }), h('span.note', { text: 'Entrée / Échap : fermer' })), size, hard, tips, sizes, moreBtn);
+      h('div.bp-head', h('span', { text: tool.name }), h('span.note', { text: 'Entrée / Échap : fermer' })),
+      size, hard, tips, sizes, presetWrap, dynBlock, moreBtn);
     function sync() {
       picker?.querySelectorAll('[data-h]').forEach(b => b.classList.toggle('on', +b.dataset.h === tool.o.hardness));
       picker?.querySelectorAll('[data-s]').forEach(b => b.classList.toggle('on', +b.dataset.s === tool.o.size));
     }
     picker.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Escape' || e.key === 'Enter') { e.preventDefault(); G.closePicker(); } });
     document.body.appendChild(picker); sync();
-    const r = picker.getBoundingClientRect();
-    picker.style.left = U.clamp(x + 4, 8, innerWidth - r.width - 8) + 'px';
-    picker.style.top = U.clamp(y + 4, 8, innerHeight - r.height - 8) + 'px';
+    picker.style.left = (x + 4) + 'px';
+    picker.style.top = (y + 4) + 'px';
+    clampPos();
     setTimeout(() => document.addEventListener('pointerdown', outside, true));
     return picker;
   };

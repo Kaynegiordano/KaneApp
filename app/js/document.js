@@ -20,6 +20,7 @@
       this.history = new KS.Hist.History(this);
       this.view = { zoom: 1, x: 0, y: 0, fitted: false };
       this.guides = { h: [], v: [] };
+      this.symmetry = { mode: 'off', x: null, y: null, count: 6 };
       this.paths = [];                // tracés : { id, name, subpaths: [{ closed, pts: [{x,y,ix,iy,ox,oy}] }] }
       this.activePathId = null;
       this.alphas = [];               // couches alpha : { id, name, canvas (gris) }
@@ -444,14 +445,14 @@
       const P = this._pixelRect(ctx, R);
       if (!P) return;
       const W = P.w, H = P.h;
-      const original = ctx.getImageData(P.x, P.y, W, H);
+      const original = U.getData(ctx.canvas, P);
       const src = new ImageData(new Uint8ClampedArray(original.data), W, H);
       const params = L.adjustPreview || L.adjust.params;
       KS.Adjust.apply(L.adjust.type, src, params, this);
       const op = KS.blendOp(L.blend);
       let adjusted = src.data;
       if (op !== 'source-over') {
-        const t = U.canvas(W, H), tx = t.getContext('2d');
+        const t = U.canvas(W, H), tx = t.getContext('2d', { willReadFrequently: true });
         const bottom = new ImageData(new Uint8ClampedArray(original.data), W, H);
         const top = new ImageData(new Uint8ClampedArray(src.data), W, H);
         for (let i = 3; i < top.data.length; i += 4) { bottom.data[i] = top.data[i] = 255; }
@@ -514,6 +515,10 @@
     get rect() { return { x: 0, y: 0, w: this.width, h: this.height }; }
     get workRect() { return this.selection.bounds ? { ...this.selection.bounds } : this.rect; }
     get activePath() { return this.paths.find(p => p.id === this.activePathId) || null; }
+    symmetryState() {
+      const s = this.symmetry || { mode: 'off', x: null, y: null, count: 6 };
+      return { mode: s.mode || 'off', x: Number.isFinite(s.x) ? s.x : this.width / 2, y: Number.isFinite(s.y) ? s.y : this.height / 2, count: U.clamp(Math.round(s.count || 6), 2, 24) };
+    }
   }
 
   // Dessine une image de calque { canvas, x, y, w?, h? } (w, h : taille en coordonnées document)

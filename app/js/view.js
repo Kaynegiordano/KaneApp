@@ -175,10 +175,11 @@
       }
     }
     ctx.imageSmoothingEnabled = true;
-    // Ctrl+H : extras masqués (fourmis de sélection, grille, repères) ; la sélection reste active
+    // Ctrl+H : extras masqués (fourmis de sélection, grille, repères, symétrie) ; la sélection reste active
     if (!V.hideExtras) {
       if (KS.prefs.showGrid) V.drawGrid(ctx, d);
       if (KS.prefs.showGuides) V.drawGuides(ctx, d);
+      if (d.symmetry && d.symmetry.mode && d.symmetry.mode !== 'off') V.drawSymmetry(ctx, d);
       if (!d.quickMask) d.selection.drawAnts(ctx, V, V.phase);
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -227,6 +228,37 @@
       else { const Y = Math.round(V.oy + g.y * V.zoom) + 0.5; ctx.moveTo(V.ox + g.a * V.zoom, Y); ctx.lineTo(V.ox + g.b * V.zoom, Y); }
     }
     ctx.stroke(); ctx.restore();
+  };
+  V.drawSymmetry = (ctx, d) => {
+    const sym = d.symmetryState ? d.symmetryState() : null;
+    if (!sym || sym.mode === 'off') return;
+    const z = V.zoom, rx = V.ox, ry = V.oy, rw = d.width * z, rh = d.height * z;
+    const cx = rx + sym.x * z, cy = ry + sym.y * z;
+    const diag = Math.hypot(rw, rh);
+    ctx.save();
+    ctx.beginPath(); ctx.rect(rx, ry, rw, rh); ctx.clip();
+    ctx.beginPath();
+    if (sym.mode === 'v' || sym.mode === 'vh') { ctx.moveTo(cx, ry); ctx.lineTo(cx, ry + rh); }
+    if (sym.mode === 'h' || sym.mode === 'vh') { ctx.moveTo(rx, cy); ctx.lineTo(rx + rw, cy); }
+    if (sym.mode === 'radial' || sym.mode === 'kaleido') {
+      const n = sym.count || 6;
+      const total = sym.mode === 'kaleido' ? n * 2 : n;
+      for (let i = 0; i < total; i++) {
+        const a = i * Math.PI * 2 / total - Math.PI / 2;
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx + Math.cos(a) * diag, cy + Math.sin(a) * diag);
+      }
+    }
+    ctx.setLineDash([6, 4]);
+    ctx.lineWidth = 2.5; ctx.strokeStyle = 'rgba(0,0,0,0.35)'; ctx.stroke();
+    ctx.lineWidth = 1.2; ctx.strokeStyle = '#38bdf8'; ctx.stroke();
+    ctx.setLineDash([]);
+    // Repère central
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 5); ctx.lineTo(cx + 5, cy); ctx.lineTo(cx, cy + 5); ctx.lineTo(cx - 5, cy); ctx.closePath();
+    ctx.fillStyle = '#38bdf8'; ctx.fill();
+    ctx.lineWidth = 1.2; ctx.strokeStyle = '#0f172a'; ctx.stroke();
+    ctx.restore();
   };
 
   // Pas de graduation adapté au zoom

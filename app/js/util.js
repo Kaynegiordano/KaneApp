@@ -19,7 +19,7 @@ KS.prefs = (() => {
     autoRecovery: true, recoveryInterval: 30, editableAdjustments: true,
     theme: 'light', accent: '#2f6fdb', historySize: 60, wheelZoom: true, rulers: true, gridSize: 64, gridSub: 4,
     gridColor: 'rgba(120,160,255,0.35)', guideColor: '#00d4ff', snap: true, showGrid: false, showGuides: true,
-    pixelGrid: true, checker: 8, dockWidth: 300, recent: [], swatches: null, toolOpts: {}, panels: {},
+    pixelGrid: true, checker: 8, dockWidth: 300, recent: [], swatches: null, brushPresets: [], toolOpts: {}, panels: {},
   };
   let data = {};
   try { data = JSON.parse(localStorage.getItem('kanevas.prefs') || localStorage.getItem('kaneshop.prefs') || '{}'); } catch { data = {}; }
@@ -101,16 +101,29 @@ U.reduced = (c, s) => {
 };
 U.clearCanvas = c => c.getContext('2d').clearRect(0, 0, c.width, c.height);
 U.fitCanvas = (c, w, h) => { if (c.width !== w || c.height !== h) { c.width = w; c.height = h; } else U.clearCanvas(c); return c; };
-// Lecture de pixels. Un grand canevas (calque, composition) est lu au travers d'une copie de la
-// zone : relu directement plusieurs fois, Chrome le passe du GPU au processeur, et chaque dessin
-// de ce calque devient alors un envoi complet vers la carte graphique.
+// Lecture de pixels via un canevas tampon dédié (willReadFrequently) : les canevas de calques
+// et de composition restent accélérés GPU et Chromium n'émet plus d'avertissement de lecture.
+let _readCanvas = null, _readCtx = null;
 U.getData = (c, r) => {
   const R = r || { x: 0, y: 0, w: c.width, h: c.height };
-  if (c.width * c.height < 4e6) return c.getContext('2d', { willReadFrequently: true }).getImageData(R.x, R.y, R.w, R.h);
-  const t = document.createElement('canvas'); t.width = Math.max(1, R.w); t.height = Math.max(1, R.h);
-  const x = t.getContext('2d', { willReadFrequently: true });
-  x.drawImage(c, R.x, R.y, R.w, R.h, 0, 0, R.w, R.h);
-  return x.getImageData(0, 0, R.w, R.h);
+  const rx = Math.trunc(R.x), ry = Math.trunc(R.y);
+  const w = Math.max(1, Math.trunc(R.w)), h = Math.max(1, Math.trunc(R.h));
+  if (c._wrf) return c.getContext('2d', { willReadFrequently: true }).getImageData(rx, ry, w, h);
+  if (!_readCanvas) {
+    _readCanvas = document.createElement('canvas');
+    _readCanvas.width = w; _readCanvas.height = h;
+    _readCtx = _readCanvas.getContext('2d', { willReadFrequently: true });
+  } else if (_readCanvas.width < w || _readCanvas.height < h || _readCanvas.width * _readCanvas.height > Math.max(2e6, w * h * 8)) {
+    _readCanvas.width = w; _readCanvas.height = h;
+  } else {
+    _readCtx.clearRect(0, 0, w, h);
+  }
+  const sx = Math.max(0, rx), sy = Math.max(0, ry);
+  const ex = Math.min(c.width, rx + w), ey = Math.min(c.height, ry + h);
+  if (ex > sx && ey > sy) {
+    _readCtx.drawImage(c, sx, sy, ex - sx, ey - sy, sx - rx, sy - ry, ex - sx, ey - sy);
+  }
+  return _readCtx.getImageData(0, 0, w, h);
 };
 U.putData = (c, d, x = 0, y = 0) => c.getContext('2d').putImageData(d, x, y);
 // Boîte englobante des pixels non transparents (null si vide)

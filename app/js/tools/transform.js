@@ -10,7 +10,7 @@
       if (!doc.shown(L) || L.kind === 'adjust' || L.kind === 'group') continue;
       const img = L.image(), px = Math.floor(x - img.x), py = Math.floor(y - img.y);
       if (px < 0 || py < 0 || px >= img.canvas.width || py >= img.canvas.height) continue;
-      if (img.canvas.getContext('2d', { willReadFrequently: true }).getImageData(px, py, 1, 1).data[3] > 20) return L;
+      if (U.getData(img.canvas, { x: px, y: py, w: 1, h: 1 }).data[3] > 20) return L;
     }
     return null;
   }
@@ -299,7 +299,7 @@
       }
       if (s.quad && !s.grid && exact) {
         const H = squareToQuad(s.quad), inv = invert3(H), src = U.getData(s.float), smp = KS.Filters.sampler(src), W = s.float.width, Hh = s.float.height;
-        const out = x.getImageData(0, 0, r.w, r.h), o = out.data, px = [0, 0, 0, 0];
+        const out = U.getData(x.canvas, { x: 0, y: 0, w: r.w, h: r.h }), o = out.data, px = [0, 0, 0, 0];
         for (let yy = 0; yy < r.h; yy++) for (let xx = 0; xx < r.w; xx++) {
           const [u, v] = inv(xx + r.x + 0.5, yy + r.y + 0.5);
           if (u < -0.002 || v < -0.002 || u > 1.002 || v > 1.002) continue;

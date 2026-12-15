@@ -44,7 +44,7 @@
     else if (kind === 'grid') { x.lineWidth = Math.max(1, s / 16); x.strokeRect(0, 0, s, s); }
     else if (kind === 'diagonal') { x.lineWidth = Math.max(1, s / 6); x.beginPath(); x.moveTo(-s, s); x.lineTo(s, -s); x.moveTo(0, s * 2); x.lineTo(s * 2, 0); x.moveTo(0, s); x.lineTo(s, 0); x.stroke(); }
     else if (kind === 'noise') {
-      const r = rng(s * 7919), d = x.getImageData(0, 0, T.width, T.height), c1 = U.parseHex(p.c1), c2 = U.parseHex(p.c2), px = d.data;
+      const r = rng(s * 7919), d = x.createImageData(T.width, T.height), c1 = U.parseHex(p.c1), c2 = U.parseHex(p.c2), px = d.data;
       for (let i = 0; i < px.length; i += 4) { const t = r(); px[i] = c1.r + (c2.r - c1.r) * t; px[i + 1] = c1.g + (c2.g - c1.g) * t; px[i + 2] = c1.b + (c2.b - c1.b) * t; px[i + 3] = 255; }
       x.putImageData(d, 0, 0);
     }
