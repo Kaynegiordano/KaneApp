@@ -39,9 +39,9 @@ window.ksNative = {
     modules: [], current: { model: 'Studio-model', modules: [] },
     dtype: 'Automatic', samplers: ['Euler', 'KaneDraw'], schedulers: ['Automatic'], scripts: [], styles: [], presets: {}, upscalers: ['Lanczos'],
     kdrawInfo: { version: '2.0', defaults: { spots: 0.8, masses: 0.85, guidance: 1, faces: true, seed2: -1, fusion: 0.5, sketch_strength: 1 } },
-    kdInfo: { version: 5, build: '5.6', redo: true, parts: [{ key: 'mains', label: 'Mains', denoise: 0.34, model: 'hand_yolov9c.pt' }, { key: 'cheveux', label: 'Cheveux', denoise: 0.3, model: 'anzhc_headhair_seg_y8n.pt' }, { key: 'pieds', label: 'Pieds', denoise: 0.38, model: null },
-      { key: 'visage', label: 'Visage', denoise: 0.35, model: 'anzhc_face_seg_640_v4_y11n.pt' }, { key: 'yeux', label: 'Yeux', denoise: 0.3, model: 'anzhc_eyes_seg_hd.pt' }],
-      presets: { Portrait: ['cheveux', 'visage', 'yeux'], 'Corps entier': ['cheveux', 'visage', 'yeux'] }, force_help: '0,15–0,25 : retouche légère' } }),
+    kdInfo: { version: 5, build: '5.7', redo: true, invert: true, inverse: { key: 'inverse', label: 'Tout sauf la sélection', denoise: 0.3 }, parts: [{ key: 'mains', label: 'Mains', denoise: 0.34, model: 'hand_yolov9c.pt' }, { key: 'cheveux', label: 'Cheveux', denoise: 0.3, model: 'anzhc_headhair_seg_y8n.pt' }, { key: 'pieds', label: 'Pieds', denoise: 0.38, model: null },
+      { key: 'visage', label: 'Visage', denoise: 0.35, model: 'anzhc_face_seg_640_v4_y11n.pt' }, { key: 'yeux', label: 'Yeux', denoise: 0.3, model: 'anzhc_eyes_seg_hd.pt' }, { key: 'decor', label: 'Arrière-plan / décor', denoise: 0.32, model: 'person_yolov8m-seg.pt' }],
+      presets: { Portrait: ['cheveux', 'visage', 'yeux'], 'Corps entier': ['cheveux', 'visage', 'yeux'], 'Arrière-plan': ['decor'] }, force_help: '0,15–0,25 : retouche légère' } }),
   forgeKaneDetect: async (url, payload, png) => { window.kdDetect = payload; return { ok: true, regions: [{ part: 'visage', box: [1, 1, 20, 20], conf: 0.9 }], preview: png }; },
   forgeKaneDetail: async (url, payload, png) => { (window.kdCalls = window.kdCalls || []).push(payload); return { ok: true, image: png, info: 'Kane Detailer : Visage x1 (0.35)', zones: png,
     report: [{ part: 'visage', label: 'Visage', box: [4, 4, 30, 30], force: 0.35, tries: 2, chosen: 2, result: 'repeinte', tags: ['red eyes'], seconds: 12.5 },
@@ -191,7 +191,7 @@ async function scenario() {
     det.click();
     await wait(() => (window.kdCalls || []).length === 1);
     const kd = window.kdCalls[0];
-    assert(kd.parts.join() === 'vetements,poitrine,cheveux,mains,visage,yeux' && kd.forces && !('strength' in kd) && kd.detail === 0 && kd.upscale === 1 && kd.keep === 0.8 && kd.resolution === 1024 && kd.tries === 2 && kd.repair === true && kd.grain === 0.5 && kd.glow === true && kd.age === true && kd.autotag === true && kd.soft === true && kd.wd === true && kd.small === true && kd.redraw === true && kd.prompt && !/Steps:/.test(kd.prompt), 'Détailler envoie les parties du volet et l’invite de l’image : ' + JSON.stringify(kd).slice(0, 200));
+    assert(kd.parts.join() === 'vetements,poitrine,cheveux,mains,visage,yeux' && kd.forces && !('strength' in kd) && kd.detail === 0 && kd.upscale === 1 && kd.keep === 0.8 && kd.resolution === 1024 && kd.tries === 2 && kd.repair === true && kd.grain === 0.5 && kd.glow === true && kd.age === true && kd.autotag === true && kd.soft === true && kd.wd === true && kd.small === true && kd.redraw === true && kd.invert === false && kd.prompt && !/Steps:/.test(kd.prompt), 'Détailler envoie les parties du volet et l’invite de l’image : ' + JSON.stringify(kd).slice(0, 200));
     await wait(() => /Kane Detailer/.test(document.querySelector('.fx-outinfo')?.textContent || ''));
     assert(shown >= 1, 'Le résultat détaillé s’affiche');
     assert([...document.querySelectorAll('.fx-output-actions button')].some(b => b.textContent === 'Zones repeintes'), 'Le résultat détaillé propose « Zones repeintes »');
@@ -256,12 +256,18 @@ async function scenario() {
     const head = [...document.querySelectorAll('.fx-acc-h')].find(x => x.textContent.includes('Kane Detailer'));
     head.click(); await new Promise(r => setTimeout(r, 50));
     const rows = [...document.querySelectorAll('.kd-row')];
-    assert(rows.length === 5 && rows[3].querySelector('.fx-num').value === '0.35', 'Une ligne et une force par partie (visage 0,35) : ' + rows.map(r => r.textContent).join(' | '));
+    assert(rows.length === 6 && rows[3].querySelector('.fx-num').value === '0.35' && rows[5].textContent.includes('Arrière-plan'), 'Une ligne et une force par partie (visage 0,35, arrière-plan) : ' + rows.map(r => r.textContent).join(' | '));
     const num = rows[3].querySelector('.fx-num'); num.value = '0.22'; num.dispatchEvent(new Event('change'));
     const kdOf = () => KS.prefs.fx[KS.prefs.fx.tab === 'img2img' ? 'i2i' : 't2i'].kd;
     await wait(() => kdOf().forces.visage === 0.22);
     assert(kdOf().forces.visage === 0.22 && !rows[3].querySelector('.kd-reset').hidden, 'Changer la force du visage la retient et montre le retour à la recette');
     { const txt = [...document.querySelectorAll('.fx-acc')].find(x => x.querySelector('.kd-row'))?.textContent || ''; assert(['Invite de zone d’après ce qu’on y voit', 'Raccords invisibles', 'Juge WD14', 'Petits visages en deux temps', 'Redessin guidé des petits visages'].every(x => txt.includes(x)), 'Le volet montre les réglages de Kane Detailer 5'); }
+    // « Inverser la sélection » : case, force « tout sauf », rappel de ce qui est épargné, envoi au moteur
+    { const inv = [...document.querySelectorAll('.fx-acc label')].find(l => l.textContent.trim().startsWith('Inverser la sélection'));
+      assert(!!inv, 'Le volet Kane Detailer propose « Inverser la sélection »');
+      inv.querySelector('input').click(); await new Promise(r => setTimeout(r, 50));
+      const txt = [...document.querySelectorAll('.fx-acc')].find(x => x.querySelector('.kd-row'))?.textContent || '';
+      assert(kdOf().invert === true && txt.includes('Force « tout sauf »') && txt.includes('Seront épargnés'), 'Inverser montre la force « tout sauf » et ce qui sera épargné : ' + txt.slice(0, 160)); }
     head.click();
     // « Voir les zones » ouvre l'aperçu des zones
     const vp3 = document.querySelector('.fx-view .iv-viewport'), r3 = vp3.getBoundingClientRect();
@@ -270,6 +276,8 @@ async function scenario() {
     assert(zones, 'Le clic droit propose Voir les zones'); zones.click();
     await wait(() => !!document.querySelector('.iv-lightbox'));
     assert(window.kdDetect && /Visage ×1/.test(document.querySelector('.iv-lightbox')?.textContent || document.body.textContent), 'Voir les zones affiche les zones trouvées');
+    assert(window.kdDetect.invert === true, 'Voir les zones montre aussi la sélection inversée');
+    kdOf().invert = false; KS.prefs.save && KS.prefs.save();
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   }
   {

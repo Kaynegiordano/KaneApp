@@ -24,7 +24,7 @@
   const COMMON = () => ({
     prompt: '', negative_prompt: '', styles: [], sampler_name: 'SEEDS 3', scheduler: 'Beta57', steps: 22, width: 1024, height: 1024, n_iter: 1, batch_size: 1,
     cfg_scale: 4, distilled_cfg_scale: 3, seed: -1, seedExtra: false, subseed: -1, subseed_strength: 0, seed_resize_from_w: 0, seed_resize_from_h: 0,
-    kd: { enabled: false, skip: false, parts: ['vetements', 'poitrine', 'cheveux', 'mains', 'visage', 'yeux'], forces: {}, keep: 0.8, resolution: 1024, detail: 0, upscale: 1, showZones: true, tries: 2, repair: true, grain: 0.5, glow: true, age: true, autotag: true, soft: true, wd: true, small: true, redraw: true },
+    kd: { enabled: false, skip: false, parts: ['vetements', 'poitrine', 'cheveux', 'mains', 'visage', 'yeux'], forces: {}, keep: 0.8, resolution: 1024, detail: 0, upscale: 1, showZones: true, tries: 2, repair: true, grain: 0.5, glow: true, age: true, autotag: true, soft: true, wd: true, small: true, redraw: true, invert: false },
     noom: { unet: false, vae: false }, script: 'None', scriptArgs: {}, open: {},
   });
   const DEF = {
@@ -839,7 +839,20 @@
         rows.appendChild(h('div.kd-row' + (on ? '' : '.off'), { title: part.model ? 'Détecteur : ' + part.model : 'Détecteur absent du dossier models/adetailer' },
           h('label.fx-check', i, h('span', { text: part.label })), sl, reset));
       }
-      out.push(h('div.kd-help', { text: 'Force = part de la zone qui est redessinée. ' + (info.force_help || '') }), rows,
+      out.push(h('div.kd-help', { text: 'Force = part de la zone qui est redessinée. ' + (info.force_help || '') }), rows);
+      if (info.invert && info.inverse) {
+        // « Inverser la sélection » : une seule zone, tout sauf les parties cochées (ex. Corps entier coché = tout le décor)
+        const inv = info.inverse, tmp = { v: kdForce(st, inv) };
+        out.push(check('Inverser la sélection', st.kd, 'invert', 'Repeint tout SAUF les parties cochées, en une seule zone : coche « Corps entier » et inverse pour retravailler tout le décor, ou « Visage » pour tout sauf le visage', rp));
+        if (st.kd.invert) {
+          const reset = h('button.kd-reset', { text: '↺', title: 'Revenir à la force de la recette (' + inv.denoise + ')', hidden: st.kd.forces[inv.key] == null });
+          reset.addEventListener('click', () => { delete st.kd.forces[inv.key]; save(); rp(); });
+          out.push(h('div.kd-rows', h('div.kd-row', { title: 'Force de repeint de tout ce qui n’est pas coché' }, h('span.kd-inv', { text: 'Force « tout sauf »' }),
+            slider('', tmp, 'v', 0.05, 0.75, 0.01, 'Force de repeint de « ' + inv.label + ' » (recette : ' + inv.denoise + ')', v => { st.kd.forces[inv.key] = v; save(); reset.hidden = false; }), reset)),
+          h('div.note', { text: st.kd.parts.length ? 'Seront épargnés : ' + st.kd.parts.map(kdLabel).join(', ') + '. Tout le reste est repeint.' : 'Coche au moins une partie à épargner (par exemple « Corps entier »).' }));
+        }
+      }
+      out.push(
         row2(slider('Détail en plus', st.kd, 'detail', 0, 1, 0.05, 'Ajoute du détail dans les zones : bruit un peu plus fort, invite de détail, contours renforcés (0 = non)'),
           radio('Agrandir avant de détailler', [[1, '×1'], [1.5, '×1,5'], [2, '×2']], st.kd, 'upscale', 'L’image est agrandie (upscaler de Forge) avant le détail : le détail ajouté reste visible même sur un petit visage. L’image finale est plus grande.')),
         row2(slider('Garder les couleurs d’origine', st.kd, 'keep', 0, 1, 0.05, '1 : seul le détail est repris, teintes et lumière inchangées · 0 : le repeint tel quel'),
@@ -1474,7 +1487,14 @@
     const negative = info && neg >= 0 ? info.slice(neg + 17, steps > neg ? steps : info.length).trim() : await english(st.negative_prompt);
     return { st, info, payload: { forces: { ...st.kd.forces }, keep: +st.kd.keep, resolution: +st.kd.resolution, detail: +st.kd.detail || 0, upscale: +st.kd.upscale || 1, tries: +st.kd.tries || 1,
       repair: !!st.kd.repair, grain: +st.kd.grain || 0, glow: !!st.kd.glow, age: !!st.kd.age, autotag: st.kd.autotag !== false, soft: st.kd.soft !== false, wd: st.kd.wd !== false, small: st.kd.small !== false, redraw: st.kd.redraw !== false,
-      prompt, negative_prompt: negative, seed: -1, sampler_name: st.sampler_name, scheduler: st.scheduler, steps: +st.steps, cfg_scale: +st.cfg_scale, distilled_cfg_scale: +st.distilled_cfg_scale } };
+      prompt, negative_prompt: negative, seed: -1, sampler_name: st.sampler_name, scheduler: st.scheduler, steps: +st.steps, cfg_scale: +st.cfg_scale, distilled_cfg_scale: +st.distilled_cfg_scale,
+      invert: !!(st.kd.invert && cat.kdInfo && cat.kdInfo.invert), selection: st.kd.parts.slice() } };
+  }
+  // nom d'une partie (ou de « Tout sauf la sélection ») pour les messages et le compte rendu
+  function kdLabel(key) {
+    const info = cat && cat.kdInfo;
+    if (info && info.inverse && key === info.inverse.key) return info.inverse.label;
+    return ((info && info.parts.find(p => p.key === key)) || {}).label || key;
   }
   // résultat d'un passage Kane Detailer : nouvelle image en tête du lot, avant / après possible
   function kdResult(key, it, r, info) {
@@ -1496,7 +1516,7 @@
       const { st, info, payload: base } = await kdRequest(key, it);
       const parts = st.kd.parts.length ? st.kd.parts : (cat.kdInfo.presets['Corps entier'] || []);
       const payload = { ...base, parts };
-      KS.toast('Kane Detailer : ' + parts.length + ' partie(s) en cours…', 'info', 4000);
+      KS.toast('Kane Detailer : ' + (payload.invert ? 'tout sauf ' + parts.map(kdLabel).join(', ') : parts.length + ' partie(s)') + ' en cours…', 'info', 4000);
       const r = await N.forgeKaneDetail(url(), payload, it.bytes || await pngBytes(it.canvas));
       if (!r.ok) throw new Error(r.error);
       await kdResult(key, it, r, info);
@@ -1511,12 +1531,11 @@
     const st = FX[key === 'i2i' ? 'i2i' : 't2i'];
     const parts = st.kd.parts.length ? st.kd.parts : (cat.kdInfo.presets['Corps entier'] || []);
     try {
-      const r = await N.forgeKaneDetect(url(), { parts }, it.bytes || await pngBytes(it.canvas));
+      const r = await N.forgeKaneDetect(url(), { parts, invert: !!(st.kd.invert && cat.kdInfo.invert) }, it.bytes || await pngBytes(it.canvas));
       if (!r.ok) throw new Error(r.error);
       const canvas = await fromPng(r.preview), labels = {};
       for (const z of r.regions) labels[z.part] = (labels[z.part] || 0) + 1;
-      const names = Object.fromEntries(cat.kdInfo.parts.map(x => [x.key, x.label]));
-      KS.preview.open(canvas, canvas.width, canvas.height, { title: 'Zones Kane Detailer : ' + (Object.entries(labels).map(([k2, n]) => names[k2] + ' ×' + n).join(', ') || 'rien trouvé') });
+      KS.preview.open(canvas, canvas.width, canvas.height, { title: 'Zones Kane Detailer : ' + (Object.entries(labels).map(([k2, n]) => kdLabel(k2) + ' ×' + n).join(', ') || 'rien trouvé') });
     } catch (e) { KS.toast('Kane Detailer : ' + e.message, 'err', 6000); }
   }
   // Même invite, mêmes réglages et même graine avec un autre modèle, puis comparaison côte à côte.
@@ -1631,7 +1650,7 @@
     try {
       if (await trainingRuns()) return;
       const { info, payload } = await kdRequest(key, it);
-      const label = (cat.kdInfo.parts.find(p => p.key === zone.part) || {}).label || zone.part;
+      const label = kdLabel(zone.part);
       KS.toast('Kane Detailer : « ' + label + ' » repeinte de nouveau…', 'info', 4000);
       const r = await N.forgeKaneRedo(url(), { ...payload, part: zone.part, box: zone.box, force: zone.force }, it.bytes || await pngBytes(it.canvas), mask);
       if (!r.ok) throw new Error(r.error);
@@ -1967,7 +1986,7 @@
         hr_prompt: await english(st.hr_prompt), hr_negative_prompt: await english(st.hr_negative_prompt),
       });
     }
-    if (st.kd.enabled && st.kd.parts.length && cat && cat.kdInfo) p.alwayson_scripts['Kane Detailer'] = { args: [{ enabled: true, parts: st.kd.parts, forces: { ...st.kd.forces }, skip: k === 'i2i' && !!st.kd.skip, keep: +st.kd.keep, resolution: +st.kd.resolution, detail: +st.kd.detail || 0, upscale: +st.kd.upscale || 1, tries: +st.kd.tries || 1, repair: !!st.kd.repair, grain: +st.kd.grain || 0, glow: !!st.kd.glow, age: !!st.kd.age, autotag: st.kd.autotag !== false, soft: st.kd.soft !== false, wd: st.kd.wd !== false, small: st.kd.small !== false, redraw: st.kd.redraw !== false }] };
+    if (st.kd.enabled && st.kd.parts.length && cat && cat.kdInfo) p.alwayson_scripts['Kane Detailer'] = { args: [{ enabled: true, parts: st.kd.parts, forces: { ...st.kd.forces }, skip: k === 'i2i' && !!st.kd.skip, keep: +st.kd.keep, resolution: +st.kd.resolution, detail: +st.kd.detail || 0, upscale: +st.kd.upscale || 1, tries: +st.kd.tries || 1, repair: !!st.kd.repair, grain: +st.kd.grain || 0, glow: !!st.kd.glow, age: !!st.kd.age, autotag: st.kd.autotag !== false, soft: st.kd.soft !== false, wd: st.kd.wd !== false, small: st.kd.small !== false, redraw: st.kd.redraw !== false, invert: !!(st.kd.invert && cat.kdInfo.invert) }] };
     if (k === 't2i' && st.sampler_name === 'KaneDraw' && cat && cat.kdrawInfo) {
       const s = st.kdraw;
       p.alwayson_scripts.KaneDraw = { args: [{ spots: +s.spots, masses: +s.masses, guidance: +s.guidance, faces: !!s.faces, seed2: +s.seed2, fusion: +s.fusion,
