@@ -302,3 +302,31 @@
 .kp-rec-t small { font-size: 11px; color: var(--text-2); line-height: 1.3; }
 .kp-pbar { height: 6px; border-radius: 99px; background: var(--border); overflow: hidden; }
 .kp-pfill { height: 100%; background: var(--accent); transition: width .2s; }
+
+/* ---- Bouton Pose actif dans le rail ---- */
+.fx-rail button.fx-rail-active { position: relative; color: var(--accent); }
+.fx-rail button.fx-rail-active::after { content: ''; position: absolute; top: 6px; right: 8px; width: 7px; height: 7px; border-radius: 50%; background: #38d989; box-shadow: 0 0 0 2px var(--bg); }
+
+/* ---- Angle v2 (Caméra IA 360° + Parallaxe) ---- */
+.ag-modebar { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 3px; border-radius: 9px; background: var(--field); border: 1px solid var(--border); }
+.ag-mode { border: 0; border-radius: 7px; padding: 6px 8px; font: 600 11.5px/1.2 var(--font); color: var(--muted); background: transparent; cursor: pointer; transition: background .15s, color .15s; }
+.ag-mode:hover { color: var(--text); }
+.ag-mode.on { background: var(--accent); color: #fff; }
+.ag-stage { outline: none; cursor: grab; touch-action: none; }
+.ag-stage.grabbing { cursor: grabbing; }
+.ag-stage[hidden] { display: none; }
+.ag-hud { position: absolute; top: 10px; left: 10px; right: auto !important; bottom: auto !important; width: auto !important; height: auto !important; padding: 4px 10px; border-radius: 999px; background: rgba(12, 16, 24, 0.78); color: #eef3ff; font: 600 11.5px/1.3 var(--font); pointer-events: none; border: 1px solid rgba(255,255,255,0.14); backdrop-filter: blur(6px); }
+.ag-hud[hidden] { display: none; }
+.ag-sphere-wrap { display: flex; gap: 10px; align-items: center; }
+.ag-sphere { flex: 0 0 auto; border-radius: 50%; cursor: grab; touch-action: none; }
+.ag-sphere:active { cursor: grabbing; }
+.ag-presets { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+.ag-tags-live { display: flex; flex-wrap: wrap; gap: 4px; }
+.ag-tag { font-size: 11px; padding: 2px 7px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--text); border: 1px solid color-mix(in srgb, var(--accent) 36%, transparent); }
+.ag-tag.muted { background: var(--field); color: var(--muted); border-color: var(--border); }
+.ag-models { border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); }
+.ag-dl-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px; border-radius: 8px; background: var(--field); }
+.ag-dl-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: 11.5px; }
+.ag-dl-meta strong { font-weight: 600; color: var(--text); }
+.ag-dl-meta span { font-size: 10.5px; color: var(--muted); }
+.ag-prog { width: 100%; height: 6px; border-radius: 4px; }

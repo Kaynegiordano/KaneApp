@@ -604,6 +604,20 @@
     isActive,
     pillLabel,
     open: openEditor,
+    openEditor,
+    setPoseFromExternal(pose, refCanvas = null, refName = '', k = 't2i') {
+      if (!pose || !pose.people || !pose.people.length) return;
+      const sess = SESS[k], opts = ensureOpts(k);
+      sess.pose = clone(pose);
+      sess.orig = clone(pose);
+      sess.refCanvas = refCanvas ? U.copyCanvas(refCanvas) : null;
+      sess.refName = refName || '';
+      sess.undo = [];
+      sess.sel = 0;
+      opts.enabled = true;
+      C && C.save && C.save();
+      C && C.onChanged && C.onChanged();
+    },
     async importCanvas(canvas, name, k = 't2i') {
       await extractFromCanvas(canvas, name, k);
       openEditor(k);

@@ -148,7 +148,7 @@
 
   /* ---------------------------------------------------------------- petits composants façon Forge (module studio/ui.js) */
   const { field, row2, row3, ebtn, tbtn, ibtn, sect, slider, select, radio, check, text, tabs, acc, md, tokens } = KS.studioUi({ save, onToggleAcc: () => renderParams() });
-  KS.studioPose && KS.studioPose.init({ FX, save, getCat: () => cat, reloadCat: loadCat, url, ensureCat, onChanged: () => { renderPills(CTX.t2i); renderPills(CTX.i2i); }, getDoc: D, getSelected: () => selItem('t2i') || selItem('i2i') });
+  KS.studioPose && KS.studioPose.init({ FX, save, getCat: () => cat, reloadCat: loadCat, url, ensureCat, onChanged: () => { renderPills(CTX.t2i); renderPills(CTX.i2i); if (els.rail) renderRail(); }, getDoc: D, getSelected: () => selItem('t2i') || selItem('i2i') });
 
   /* ---------------------------------------------------------------- formats (puces FORMAT du thème Modern UI) */
   const SCALES = {
@@ -182,7 +182,7 @@
   const EDIT = { k: 't2i', action: () => C.editorDraw() };
   const els = {};
   let root = null;
-  const RAIL = [['txt2img', 'Créer', 'file-plus'], ['img2img', 'Transformer', 'image'], ['angle', 'Angle', 'angle'], ['extras', 'Agrandir', 'upscale'], ['pnginfo', 'Paramètres PNG', 'info'],
+  const RAIL = [['txt2img', 'Créer', 'file-plus'], ['img2img', 'Transformer', 'image'], ['angle', 'Angle', 'angle'], ['pose', 'Pose', 'pose'], ['extras', 'Agrandir', 'upscale'], ['pnginfo', 'Paramètres PNG', 'info'],
     ['imgcut', 'Découper', 'crop'], ['settings', 'Réglages', 'settings']];
   function mountPage() {
     root = KS.$('#studio');
@@ -212,12 +212,19 @@
   }
   function renderRail() {
     els.rail.replaceChildren();
+    const poseOn = !!(KS.studioPose && (KS.studioPose.isActive('t2i') || KS.studioPose.isActive('i2i')));
     for (const [id, label, icon] of RAIL) {
-      const b = h('button' + (FX.tab === id ? '.on' : ''), { type: 'button', title: label + ' · ' + id }, h('span', { html: KS.icon(icon) }), h('span', { text: label }));
+      const cls = (FX.tab === id ? '.on' : '') + (id === 'pose' && poseOn ? '.fx-rail-active' : '');
+      const b = h('button' + cls, { type: 'button', title: id === 'pose' ? 'Kane Control · Éditeur de pose 133 pts' : (label + ' · ' + id) }, h('span', { html: KS.icon(icon) }), h('span', { text: label }));
       b.addEventListener('click', () => {
         if (id === 'imgcut') {
           const it = FX.tab === 'img2img' ? selItem('i2i') || (i2iDoc && { canvas: sourceFor(i2iDoc, true), name: i2iDoc.name }) : FX.tab === 'extras' ? selItem('ex') || OUT.exSrc : FX.tab === 'pnginfo' ? OUT.png : selItem('t2i');
           return C.socialCut(it ? { canvas: it.canvas, name: it.name || docName(it) } : undefined);
+        }
+        if (id === 'pose') {
+          const target = FX.tab === 'img2img' ? 'i2i' : 't2i';
+          if (FX.tab !== 'txt2img' && FX.tab !== 'img2img') { FX.tab = 'txt2img'; save(); render(); }
+          return KS.studioPose && KS.studioPose.open(target);
         }
         FX.tab = id; save(); render();
       });
@@ -1766,6 +1773,7 @@
         it.kdZones ? { label: 'Zones repeintes (Kane Detailer)', icon: 'eye', action: () => showZones(it, key) } : null,
         { label: 'Peindre une zone (Kane Detailer)…', icon: 'brush', action: () => kdPaintZone(key, it) },
         KS.studioPose ? { label: 'Copier la pose (Kane Control)…', icon: 'pose', action: () => { FX.tab = 'txt2img'; save(); render(); KS.studioPose.importCanvas(it.canvas, it.name || 'Image Studio', 't2i'); } } : null,
+        KS.angleTab ? { label: 'Changer l’angle (Caméra IA)…', icon: 'angle', action: () => KS.angleTab.openWith(it.canvas, it.name || 'Image Studio', it.info) } : null,
         it.before ? { label: it.from === 'Kane Detailer' ? 'Avant / après' : 'Comparer à l’original', icon: 'compare', action: () => compareBefore(it) } : null,
         key === 't2i' && it.info ? { label: 'Refaire avec un autre modèle…', icon: 'compare', action: () => remakeWithModel(it) } : null].filter(Boolean) });
       const area = main.querySelector('.iv-viewport');
