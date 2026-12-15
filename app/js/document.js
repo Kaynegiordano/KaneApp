@@ -157,7 +157,18 @@
         this.pending = null;
         R = this.rect;
         this._mipTouch(R);
-      } else this._composeTiles(c, R);
+      } else {
+        this._composeTiles(c, R);
+        if (this.pending && this.pending.size) {
+          const S = Doc.TILE;
+          for (const key of [...this.pending]) {
+            const [tx, ty] = key.split(',').map(Number);
+            const tw = Math.min(S, this.width - tx), th = Math.min(S, this.height - ty);
+            if (R.x <= tx && R.y <= ty && R.x + R.w >= tx + tw && R.y + R.h >= ty + th) this.pending.delete(key);
+          }
+          if (!this.pending.size) this.pending = null;
+        }
+      }
       const mp = R.w * R.h / 1e6;
       if (mp > 0.25) { const v = (performance.now() - t0) / mp; this._msPerMP = this._msPerMP ? this._msPerMP * 0.5 + v * 0.5 : v; }
       KS.emit('composite', this, R);

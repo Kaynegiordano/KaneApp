@@ -835,7 +835,7 @@
         KS.toast('Suppression impossible : ' + e.message, 'err', 5000);
       } finally { this.busy = false; }
     },
-    cancel() { if (this.target) { this.target.layer.override = null; this.target.layer.touch(); } this.stroke = null; },
+    cancel(doc) { if (this.target) { this.target.layer.override = null; this.target.layer.touch(); } this.stroke = null; this.target = null; this.need = false; doc?.changed(); },
     key(e) { return KS.brushKeys(this, e); },
     overlay(ctx) { T.drawBrushCursor(ctx, this.o.size); },
   });
@@ -864,6 +864,14 @@
         { type: 'scrub', id: 'flow', label: 'Flux', min: 1, max: 100, unit: '%' },
         { type: 'custom', render: () => h('span.opt-label', { text: 'Alt : effacer le réglage' }) },
       ];
+    },
+    onOption(k) {
+      if (k !== 'amount') return;
+      const doc = KS.state.doc, A = doc?.active, def = AB[this.o.preset];
+      if (A && A.kind === 'adjust' && A.adjust?.brush === this.o.preset && def) {
+        Object.assign(A.adjust.params, def[2](this.o.amount / 100));
+        doc.changed();
+      }
     },
     // Le calque du pinceau est réutilisé tant qu'il est actif et du même réglage
     layerFor(doc) {
@@ -904,10 +912,19 @@
       t.after(st.dirtyMove || rect);
       T.commitHist(doc, t, this.token, rect, 'Pinceau de réglage', 'adjust-brush');
       if (this.created) G.mergeLast(doc, 2, 'Pinceau de réglage : ' + AB[this.o.preset][0], 'adjust-brush');
-      this.stroke = null; this.target = null; this.created = false;
+      this.stroke = null; this.target = null; this.token = null; this.created = false;
       doc.changed();
     },
-    cancel() { this.stroke = null; this.target = null; },
+    cancel(doc) {
+      if (this.target && this.token?.before?.canvas) {
+        const x = this.target.canvas.getContext('2d');
+        x.clearRect(0, 0, this.target.canvas.width, this.target.canvas.height);
+        x.drawImage(this.token.before.canvas, 0, 0);
+        this.target.after && this.target.after();
+      }
+      this.stroke = null; this.target = null; this.token = null; this.created = false;
+      doc?.changed();
+    },
     key(e) { return KS.brushKeys(this, e); },
     overlay(ctx) { T.drawBrushCursor(ctx, this.o.size); },
   });

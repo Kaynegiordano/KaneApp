@@ -35,8 +35,9 @@
     KS.requestRender();
   };
   V.resize = () => {
+    if (!V.vp || V.vp.clientWidth < 1 || V.vp.clientHeight < 1) return;
     const rul = V.vp.classList.contains('rulers') ? V.rulerSize : 0;
-    const W = V.vp.clientWidth - rul, H = V.vp.clientHeight - rul;
+    const W = Math.max(1, V.vp.clientWidth - rul), H = Math.max(1, V.vp.clientHeight - rul);
     V.dpr = window.devicePixelRatio || 1;
     V.w = W; V.h = H;
     V.canvas.width = Math.max(1, Math.round(W * V.dpr)); V.canvas.height = Math.max(1, Math.round(H * V.dpr));
@@ -107,7 +108,8 @@
     if (!d) { V.renderRulers(); return; }
     V.sync();
     const tool = KS.tools?.current;
-    if (tool && tool.preRender) tool.preRender(d);
+    const activeTool = KS.tools?.temp || tool;
+    if (activeTool && activeTool.preRender) activeTool.preRender(d);
     const z = V.zoom, W = d.width, H = d.height;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const rx = V.ox, ry = V.oy, rw = W * z, rh = H * z;

@@ -827,7 +827,7 @@
     const src = U.getData(q.canvas, R), s = src.data, out = new ImageData(R.w, R.h), o = out.data;
     for (let i = 0; i < s.length; i += 4) { o[i] = 255; o[i + 1] = 30; o[i + 2] = 40; o[i + 3] = (255 - s[i]) * 0.5; }
     q.overlay.getContext('2d').putImageData(out, R.x, R.y);
-    d.changed();
+    KS.requestRender();
   };
 
   /* ================================================================ filtres */

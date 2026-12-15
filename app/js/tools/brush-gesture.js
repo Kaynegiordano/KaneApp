@@ -48,7 +48,7 @@
       g.oy = U.clamp(pos.sy - (1 - g.hsv.v) * SQ, 6, Math.max(6, V.h - SQ - 6));
       g.hud.classList.add('color');
     }
-    if (!V.canvas.hasPointerCapture(e.pointerId)) V.canvas.setPointerCapture(e.pointerId);
+    try { if (!V.canvas.hasPointerCapture(e.pointerId)) V.canvas.setPointerCapture(e.pointerId); } catch { /* pointeur non capturable */ }
     V.mouse = { ...pos, ...point };
     V.canvas.style.cursor = mode === 'color' ? 'crosshair' : 'none';
     refresh(); return true;
@@ -97,10 +97,15 @@
     const g = gesture; if (!g) return;
     gesture = null; suppressUntil = Date.now() + 500;
     if (g.mode === 'color') { if (cancel) KS.setFG(g.fg); }
-    else if (cancel) { Object.assign(g.tool.o, { size: g.size, hardness: g.hardness, opacity: g.opacity, flow: g.flow }); }
+    else if (cancel) {
+      g.tool.o.size = g.size;
+      if (g.hasHardness) g.tool.o.hardness = g.hardness;
+      if (Number.isFinite(g.opacity)) g.tool.o.opacity = g.opacity;
+      if (g.hasFlow) g.tool.o.flow = g.flow;
+    }
     else T.saveOpts(g.tool);
     g.hud.remove();
-    if (V.canvas.hasPointerCapture(g.id)) V.canvas.releasePointerCapture(g.id);
+    try { if (V.canvas.hasPointerCapture(g.id)) V.canvas.releasePointerCapture(g.id); } catch { /* déjà relâché */ }
     T.refreshBrushCtl(g.tool); T.renderOptions(); T.updateCursor(); KS.requestRender();
   };
   G.end = e => {

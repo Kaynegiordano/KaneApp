@@ -114,12 +114,21 @@ app.whenReady().then(async () => {
     check(b.i === a.i - 1, `Alt + [ : calque du dessous (${a.i} → ${b.i})`);
     await key(']', 'both', ['alt', 'shift']);
     check((await layer()).i === a.n - 1, 'Alt + Maj + ] : calque tout en haut');
+    const bmode = () => js(`KS.tools.byId.brush.o.blend || 'normal'`);
+    const bm0 = await bmode();
+    await key('Plus', 'both', ['shift']);
+    const bm1 = await bmode();
+    check(bm0 === 'normal' && bm1 !== 'normal', `Maj + + (pinceau) : mode de fusion du pinceau (${bm0} → ${bm1})`);
+    await key('numsub', 'both', ['shift']);
+    check((await bmode()) === 'normal', 'Maj + − (pinceau) : retour au mode Normal');
+    await js(`KS.tools.select('move')`); await pause(40);
     a = await layer();
     await key('Plus', 'both', ['shift']);
     b = await layer();
-    check(a.blend === 'normal' && b.blend !== 'normal', `Maj + + : mode de fusion suivant (${a.blend} → ${b.blend})`);
+    check(a.blend === 'normal' && b.blend !== 'normal', `Maj + + (déplacement) : mode de fusion du calque (${a.blend} → ${b.blend})`);
     await key('numsub', 'both', ['shift']);
-    check((await layer()).blend === 'normal', 'Maj + − : retour au mode précédent');
+    check((await layer()).blend === 'normal', 'Maj + − (déplacement) : retour au mode précédent');
+    await js(`KS.tools.select('brush')`);
     // 10. Vue d'ensemble : zoom 400 %, H maintenu + clic glissé, relâcher → même zoom, autre endroit, retour au pinceau
     await js(`KS.view.setZoom(4); KS.tools.select('brush')`);
     const v0 = await js(`({ z: KS.view.zoom, ox: KS.view.ox, oy: KS.view.oy })`);
@@ -202,6 +211,100 @@ app.whenReady().then(async () => {
     const hb = await js(`(() => { const r = document.querySelector('.tool-btn[data-group="hand"]')?.getBoundingClientRect(); return r ? { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) } : null; })()`);
     if (hb) { send({ type: 'mouseMove', x: hb.x, y: hb.y }); for (const n of [1, 2]) { send({ type: 'mouseDown', x: hb.x, y: hb.y, button: 'left', clickCount: n }); send({ type: 'mouseUp', x: hb.x, y: hb.y, button: 'left', clickCount: n }); } await pause(100); }
     check(!!hb && await js('KS.view.zoom < 3'), 'Double-clic sur la main : taille écran ' + JSON.stringify(hb) + ' ' + await js('KS.view.zoom'));
+    // 17. Peinture réelle au pinceau et non-régression des correctifs Retouche
+    await js(`(() => {
+      const d = KS.createDoc({ name: 'TestPinceau', width: 400, height: 300, background: 'white' });
+      KS.addDoc(d); KS.view.setZoom(1); KS.view.center();
+      KS.setFG({ r: 220, g: 20, b: 30 });
+      KS.tools.select('brush');
+      Object.assign(KS.tools.byId.brush.o, { size: 24, hardness: 100, opacity: 100, flow: 100, smoothing: 15, spacing: 8, blend: 'normal', pressureSize: true, pressureOpacity: false });
+    })()`);
+    await pause(120);
+    const c2 = await js(`(() => { const r = KS.view.canvas.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`);
+    // 17a. Tracé réel à la souris + annulation/rétablissement
+    await drag(c2.x - 60, c2.y, c2.x + 60, c2.y, { steps: 10 });
+    const painted = await js(`(() => {
+      const d = KS.state.doc, L = d.active;
+      const p = L.ctx.getImageData(200, 150, 1, 1).data;
+      return { r: p[0], g: p[1], b: p[2], a: p[3], hist: d.history.items.length };
+    })()`);
+    check(painted.r > 200 && painted.g < 40 && painted.b < 50 && painted.a === 255, `Pinceau (tracé réel) : pixel peint (${painted.r},${painted.g},${painted.b})`);
+    await js(`KS.state.doc.history.undo()`);
+    const undone = await js(`(() => { const p = KS.state.doc.active.ctx.getImageData(200, 150, 1, 1).data; return p[0] === 255 && p[1] === 255 && p[2] === 255; })()`);
+    check(undone, 'Pinceau : Ctrl+Z annule le tracé');
+    // 17b. Double-0 ne doit jamais mettre l'opacité du pinceau à 0 %
+    await key('0'); await key('0');
+    check(await js(`KS.tools.byId.brush.o.opacity === 100`), 'Double-0 au pinceau : opacité maintenue à 100 % (jamais 0 %)');
+    // 17c. Baisse de pression avec dist=0 (ex. stylet / lissage) : pas de NaN, tracé bien validé
+    const penOk = await js(`(() => {
+      const d = KS.state.doc, L = d.active, b = KS.tools.byId.brush;
+      b.down({ x: 80, y: 80, pressure: 0.9, shift: false, alt: false, ctrl: false }, d);
+      b.move({ x: 81, y: 80, pressure: 0.9, shift: false, alt: false, ctrl: false }, d);
+      b.move({ x: 81, y: 80, pressure: 0.1, shift: false, alt: false, ctrl: false }, d);
+      const validRect = b.stroke && b.stroke.rect && Number.isFinite(b.stroke.rect.x) && Number.isFinite(b.stroke.rect.w);
+      b.up({ x: 81, y: 80, pressure: 0.1, shift: false, alt: false, ctrl: false }, d);
+      const p = L.ctx.getImageData(80, 80, 1, 1).data;
+      return validRect && p[0] > 180 && p[1] < 80;
+    })()`);
+    check(penOk, 'Pinceau (baisse de pression à dist=0) : aucun NaN, pixels bien validés');
+    // 17d. Mode de fusion du pinceau (Produit) + verrouillage transparence
+    const blendOk = await js(`(() => {
+      const d = KS.state.doc;
+      const L = new KS.Layer({ name: 'BlendTest', w: d.width, h: d.height });
+      L.ctx.fillStyle = '#00ff00'; L.ctx.fillRect(100, 100, 80, 80);
+      L.lockAlpha = true;
+      d.addLayer(L);
+      KS.setFG({ r: 255, g: 0, b: 0 });
+      const b = KS.tools.byId.brush;
+      b.o.blend = 'multiply'; b.o.size = 40; b.o.hardness = 100; b.o.opacity = 100; b.o.flow = 100;
+      b.down({ x: 100, y: 140, pressure: 1, shift: false, alt: false, ctrl: false }, d);
+      b.up({ x: 100, y: 140, pressure: 1, shift: false, alt: false, ctrl: false }, d);
+      b.o.blend = 'normal';
+      const inside = L.ctx.getImageData(110, 140, 1, 1).data;
+      const outside = L.ctx.getImageData(90, 140, 1, 1).data;
+      return inside[0] < 10 && inside[1] < 10 && inside[2] < 10 && inside[3] === 255 && outside[3] === 0;
+    })()`);
+    check(blendOk, 'Pinceau : mode de fusion Produit + verrouillage de la transparence');
+    // 17e. Trait hors sélection active : avertissement sans entrée vide dans l'historique
+    const outSelOk = await js(`(() => {
+      const d = KS.state.doc, L = d.layers[0]; d.setActive(L);
+      d.selection.rect({ x: 10, y: 10, w: 30, h: 30 }, 'new', 0);
+      const h0 = d.history.items.length, b = KS.tools.byId.brush;
+      b.down({ x: 300, y: 200, pressure: 1, shift: false, alt: false, ctrl: false }, d);
+      b.up({ x: 300, y: 200, pressure: 1, shift: false, alt: false, ctrl: false }, d);
+      d.selection.clear();
+      return d.history.items.length === h0;
+    })()`);
+    check(outSelOk, 'Pinceau hors sélection : aucune entrée fantôme ajoutée à l’historique');
+    // 17f. Calque dans un groupe masqué ou à opacité 0 % : blocage explicite
+    const blockedOk = await js(`(() => {
+      const d = KS.state.doc, L = d.layers[0];
+      L.opacity = 0;
+      const r0 = KS.tools.pixelLayer(d, { quiet: true });
+      L.opacity = 1;
+      const G = new KS.Layer({ name: 'Grp', kind: 'group', visible: false });
+      d.addLayer(G);
+      const child = new KS.Layer({ name: 'Enfant', w: d.width, h: d.height, parent: G.id });
+      d.addLayer(child, d.layers.indexOf(G));
+      d.setActive(child);
+      const r1 = KS.tools.pixelLayer(d, { quiet: true });
+      return r0 === null && r1 === null;
+    })()`);
+    check(blockedOk, 'Calque à opacité 0 % ou dans un groupe masqué : refusé avec message');
+    // 17g. Annulation (cancel) sur masque en mode direct et sur outil Goutte d'eau
+    const cancelOk = await js(`(() => {
+      const d = KS.state.doc, L = d.layers[0]; d.setActive(L);
+      L.addMask(d, 'reveal'); L.editMask = true;
+      KS.setFG({ r: 0, g: 0, b: 0 });
+      const b = KS.tools.byId.brush;
+      b.down({ x: 50, y: 50, pressure: 1, shift: false, alt: false, ctrl: false }, d);
+      const mid = L.mask.canvas.getContext('2d').getImageData(50, 50, 1, 1).data[0];
+      b.cancel(d);
+      const after = L.mask.canvas.getContext('2d').getImageData(50, 50, 1, 1).data[0];
+      L.editMask = false;
+      return mid < 50 && after === 255 && !b.stroke && !b.target;
+    })()`);
+    check(cancelOk, 'Pinceau sur masque : cancel() restaure les pixels d’origine');
     const visibleErrors = errors.filter(e => !/favicon|ResizeObserver/.test(e));
     check(!visibleErrors.length, 'Aucune erreur dans la console' + (visibleErrors.length ? ' : ' + visibleErrors.slice(0, 3).join(' | ') : ''));
     if (process.env.RETOUCHE_SHOT) {

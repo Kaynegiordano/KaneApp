@@ -180,7 +180,7 @@
         { label: 'Créer un masque d\'écrêtage', kb: 'Ctrl+Alt+G', action: C.toggleClip, disabled: noDoc },
         { label: 'Insérer une image dans le calque…', icon: 'image', action: C.placeInto, disabled: noDoc },
         { sep: true },
-        { label: 'Pixelliser', icon: 'rasterize', action: C.rasterize, disabled: () => !['text', 'shape'].includes(D()?.active?.kind) },
+        { label: 'Pixelliser', icon: 'rasterize', action: C.rasterize, disabled: () => !['text', 'shape', 'fill'].includes(D()?.active?.kind) },
         { label: 'Supprimer l\'arrière-plan', icon: 'remove-bg', action: C.removeBackground, disabled: noDoc },
         { label: 'Harmoniser…', icon: 'harmonize', action: () => C.harmonize(), disabled: () => !D()?.active || D().active.kind !== 'raster' || D().layers.indexOf(D().active) <= 0 },
         { label: 'Disposition', disabled: noDoc, sub: [
@@ -485,8 +485,10 @@
       }
       if (e.key === ' ') { T.spaceDown = false; T.updateCursor(); }
       if (e.key === 'Alt') { e.preventDefault(); T.updateCursor(); }
-    });
-    window.addEventListener('blur', () => { T.spaceDown = false; KS.keys.alt = false; KS.keys.h = false; });
+    }, true);
+    const clearKeys = () => { T.spaceDown = false; KS.keys.alt = false; KS.keys.h = false; T.updateCursor(); };
+    window.addEventListener('blur', clearKeys);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) clearKeys(); });
     // Ctrl+Backspace (remplir avec l'arrière-plan)
     window.addEventListener('keydown', e => { if (!KS.modalOpen() && !isTyping(e.target) && e.ctrlKey && e.key === 'Backspace') { e.preventDefault(); C.fillBG(); } });
     // Coller

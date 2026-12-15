@@ -16,8 +16,35 @@
   ];
   T.groupCurrent = {};
 
+  const OPT_LIMITS = {
+    size: [1, 2500], hardness: [0, 100], opacity: [1, 100], flow: [1, 100],
+    smoothing: [0, 100], spacing: [1, 200], strength: [1, 100], amount: [1, 100],
+    tolerance: [0, 255],
+  };
+  function sanitizeOpts(defaults, saved) {
+    const out = Object.assign({}, defaults || {});
+    if (!saved || typeof saved !== 'object') return out;
+    for (const [k, def] of Object.entries(out)) {
+      if (!(k in saved)) continue;
+      const v = saved[k];
+      if (def === null) { if (v === null) out[k] = null; continue; }
+      if (typeof def === 'number') {
+        if (!Number.isFinite(v)) continue;
+        const lim = OPT_LIMITS[k];
+        out[k] = lim ? U.clamp(v, lim[0], lim[1]) : v;
+      } else if (typeof def === 'boolean') {
+        if (typeof v === 'boolean') out[k] = v;
+      } else if (typeof def === 'string') {
+        if (typeof v === 'string' && v.length) out[k] = v;
+      } else if (v !== undefined) {
+        out[k] = v;
+      }
+    }
+    return out;
+  }
+
   T.register = tool => {
-    tool.o = Object.assign({}, tool.defaults || {}, (KS.prefs.toolOpts || {})[tool.id] || {});
+    tool.o = sanitizeOpts(tool.defaults, (KS.prefs.toolOpts || {})[tool.id]);
     T.list.push(tool); T.byId[tool.id] = tool;
     return tool;
   };
@@ -196,9 +223,10 @@
     const L = doc.active;
     const say = m => { if (!quiet) KS.toast(m, 'err'); return null; };
     if (!L) return say('Aucun calque actif');
-    if (!L.visible && !(allowMaskEdit && L.editMask)) return say('Le calque est masqué : rendez-le visible pour le modifier');
+    if (!doc.shown(L) && !(allowMaskEdit && L.editMask)) return say(!L.visible ? 'Le calque est masqué : rendez-le visible pour le modifier' : 'Un groupe parent est masqué : rendez-le visible pour modifier ce calque');
     if (L.lockAll) return say('Le calque est verrouillé');
     if (L.editMask && L.mask && allowMaskEdit) return L;
+    if (L.opacity <= 0) return say('L\'opacité du calque est à 0 % : augmentez-la pour le modifier');
     if (L.kind === 'adjust') return say('Calque de réglage : sélectionnez son masque ou un calque de pixels');
     if (L.kind === 'group') return say("Sélectionnez un calque à l'intérieur du groupe");
     if (L.kind === 'text' || L.kind === 'shape' || L.kind === 'fill') {
@@ -251,8 +279,9 @@
   const evOf = (e, base) => {
     const { sx, sy } = V.eventPos(e);
     const p = V.toDoc(sx, sy);
-    const pen = e.pointerType === 'pen' || e.pointerType === 'touch';
-    return { x: p.x, y: p.y, sx, sy, pressure: pen ? (e.pressure || 0.0001) : 1, shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey || e.metaKey, button: base ? base.button : e.button, e, pen };
+    const pen = e.pointerType === 'pen';
+    const pr = pen ? (e.pressure > 0 ? U.clamp(e.pressure, 0.05, 1) : 1) : 1;
+    return { x: p.x, y: p.y, sx, sy, pressure: pr, shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey || e.metaKey, button: base ? base.button : e.button, e, pen };
   };
   T.attach = () => {
     const cv = V.canvas;
@@ -261,6 +290,7 @@
       ui.closeMenus();
       if (document.activeElement && document.activeElement !== document.body && !document.activeElement.closest('.text-editor')) document.activeElement.blur();
       if (!doc) return;
+      if (drag && e.pointerId !== drag.id) return;
       if (T.brushGesture?.begin(e, doc)) return;
       if (T.spring) T.spring.used = true;
       const ev = evOf(e);
@@ -270,7 +300,7 @@
         KS.emit('pick-color', c);
         return;
       }
-      cv.setPointerCapture(e.pointerId);
+      try { cv.setPointerCapture(e.pointerId); } catch { /* pointeur non capturable */ }
       if (e.button === 1 || T.spaceDown) {
         if (T.spaceDown && (e.ctrlKey || e.altKey)) { V.zoomStep(e.altKey ? -1 : 1, ev.sx, ev.sy); return; }
         drag = { pan: true, sx: ev.sx, sy: ev.sy, id: e.pointerId }; T.panning = true; T.updateCursor(); return;
@@ -297,6 +327,7 @@
       KS.emit('mouse', ev);
       if (!doc) return;
       if (T.brushGesture?.move(e)) return;
+      if (drag && e.pointerId !== drag.id) return;
       if (drag && drag.pan) { V.pan(ev.sx - drag.sx, ev.sy - drag.sy); drag.sx = ev.sx; drag.sy = ev.sy; return; }
       if (drag && drag.guide) { T.moveGuideDrag(doc, ev); return; }
       if (drag && drag.altFrom && Math.hypot(e.clientX - drag.altFrom.x, e.clientY - drag.altFrom.y) > 6) {
@@ -321,7 +352,7 @@
     const end = e => {
       if (T.brushGesture?.end(e)) return;
       const doc = KS.state.doc;
-      if (!drag) return;
+      if (!drag || e.pointerId !== drag.id) return;
       const d = drag; drag = null;
       if (d.pan) { T.panning = false; T.updateCursor(); return; }
       if (d.guide) { T.endGuideDrag(doc, evOf(e), d); return; }

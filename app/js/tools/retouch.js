@@ -144,7 +144,7 @@
         if (done && before) { KS.Hist.commitRect(doc, name, t.layer, done, before, icon); KS.emit('layer-pixels', doc); }
         doc.changed(done ? { x: done.x + t.ox, y: done.y + t.oy, w: done.w, h: done.h } : undefined);
       },
-      cancel() { if (this.target) { this.target.layer.override = null; this.target.layer.touch(); } this.stroke = null; },
+      cancel(doc) { if (this.target) { this.target.layer.override = null; this.target.layer.touch(); } this.stroke = null; this.target = null; this.need = false; doc?.changed(); },
       key(e) { return KS.brushKeys(this, e); },
       overlay(ctx) {
         T.drawBrushCursor(ctx, this.o.size);
@@ -279,7 +279,27 @@
           const r = U.rectIntersect(U.rectInt(this.rect), { x: 0, y: 0, w: t.canvas.width, h: t.canvas.height });
           if (r) { KS.Hist.commitRect(doc, cfg.name, t.layer, r, this.backup.crop(r), cfg.icon); KS.emit('layer-pixels', doc); }
         }
-        this.target = null; this.sel = null; this.backup = null;
+        this.target = null; this.sel = null; this.backup = null; this.token = null; this.rect = null;
+      },
+      cancel(doc) {
+        if (!this.target) return;
+        const t = this.target;
+        if (this.token?.before?.canvas) {
+          const x = t.canvas.getContext('2d');
+          x.clearRect(0, 0, t.canvas.width, t.canvas.height);
+          x.drawImage(this.token.before.canvas, 0, 0);
+          t.layer.touch();
+        } else if (this.backup && this.rect) {
+          const r = U.rectIntersect(U.rectInt(this.rect), { x: 0, y: 0, w: t.canvas.width, h: t.canvas.height });
+          if (r) {
+            const x = t.canvas.getContext('2d');
+            x.clearRect(r.x, r.y, r.w, r.h);
+            x.drawImage(this.backup.crop(r), r.x, r.y);
+            t.layer.touch();
+          }
+        }
+        this.target = null; this.sel = null; this.backup = null; this.token = null; this.rect = null;
+        doc?.changed();
       },
       key(e) { return KS.brushKeys(this, e); },
       overlay(ctx) { T.drawBrushCursor(ctx, this.o.size); },

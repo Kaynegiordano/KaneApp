@@ -14,10 +14,10 @@
       return true;
     }
     if (/^[0-9]$/.test(e.key) && !e.ctrlKey && !e.altKey && tool.o.opacity != null) {
-      // comme Photoshop : un chiffre = dizaines (0 = 100 %), deux chiffres tapés vite = valeur exacte (4 puis 5 = 45 %, 0 puis 0 = 0 %)
+      // comme Photoshop : un chiffre = dizaines (0 = 100 %), deux chiffres tapés vite = valeur exacte (4 puis 5 = 45 %, 0 puis 0 = 100 %, min 1 %)
       const k = e.shiftKey && tool.o.flow != null ? 'flow' : 'opacity', now = performance.now(), prev = tool._digit;
       let v = e.key === '0' ? 100 : +e.key * 10;
-      if (prev && prev.k === k && now - prev.t < 700) { v = Math.max(k === 'flow' ? 1 : 0, +(prev.key + e.key)); tool._digit = null; }
+      if (prev && prev.k === k && now - prev.t < 700) { const raw = +(prev.key + e.key); v = raw === 0 ? 100 : U.clamp(raw, 1, 100); tool._digit = null; }
       else tool._digit = { k, key: e.key, t: now };
       T.setOpt(tool, k, v); T.renderOptions(); T.brushGesture?.flash(`${k === 'flow' ? 'Flux' : 'Opacité'} : ${v} %`);
       return true;
@@ -36,14 +36,23 @@
   });
 
   /* ---------------------------------------------------------------- pinceau, crayon, gomme */
+  function restoreDirect(target, token) {
+    if (!target || !token) return;
+    const src = token.gray || token.before?.canvas;
+    if (!src) return;
+    const x = target.canvas.getContext('2d');
+    x.clearRect(0, 0, target.canvas.width, target.canvas.height);
+    x.drawImage(src, 0, 0);
+    target.after && target.after();
+  }
   function brushTool(cfg) {
     const tool = T.register({
       id: cfg.id, name: cfg.name, icon: cfg.icon, shortcut: cfg.shortcut, cursor: 'none', altPicks: cfg.mode !== 'erase',
-      defaults: Object.assign({ size: 30, hardness: cfg.aliased ? null : 80, opacity: 100, flow: 100, smoothing: 10, spacing: 8, pressureSize: true, pressureOpacity: false }, cfg.defaults || {}),
+      defaults: Object.assign({ size: 30, hardness: cfg.aliased ? null : 80, opacity: 100, flow: 100, smoothing: 10, spacing: 8, pressureSize: true, pressureOpacity: false }, cfg.mode === 'paint' ? { blend: 'normal' } : {}, cfg.defaults || {}),
       options() {
         return [
           { type: 'brush' }, { type: 'sep' },
-          cfg.mode === 'erase' ? { type: 'select', id: 'emode', label: 'Mode', options: [['brush', 'Pinceau'], ['pencil', 'Crayon']] } : null,
+          cfg.mode === 'erase' ? { type: 'select', id: 'emode', label: 'Mode', options: [['brush', 'Pinceau'], ['pencil', 'Crayon']] } : { type: 'blend', id: 'blend', label: 'Mode' },
           { type: 'scrub', id: 'opacity', label: 'Opacité', min: 1, max: 100, unit: '%' },
           { type: 'scrub', id: 'flow', label: 'Flux', min: 1, max: 100, unit: '%' },
           { type: 'scrub', id: 'smoothing', label: 'Lissage', min: 0, max: 100, unit: '%' },
@@ -56,6 +65,7 @@
         if (!target) return;
         let mode = cfg.mode, color = T.paintColor(target);
         const L = target.layer;
+        if (doc.maskView && target.kind === 'layer') doc.maskView = null;
         if (mode === 'erase' && (target.gray || (L && L.lockAlpha))) { mode = 'paint'; color = target.gray ? U.gray(KS.state.bg) : KS.state.bg; }
         const aliased = cfg.aliased || (cfg.mode === 'erase' && this.o.emode === 'pencil');
         this.target = target;
@@ -64,7 +74,7 @@
         this.token = lazy ? null : T.beginHist(target);
         this.stroke = new KS.Brush.Stroke({
           doc, target, size: this.o.size, hardness: aliased ? 1 : (this.o.hardness ?? 100) / 100, opacity: this.o.opacity / 100, flow: this.o.flow / 100,
-          spacing: this.o.spacing / 100, color, mode, aliased, pressureSize: this.o.pressureSize, pressureOpacity: this.o.pressureOpacity,
+          spacing: this.o.spacing / 100, color, mode, blend: mode === 'paint' ? (this.o.blend || 'normal') : 'normal', aliased, pressureSize: this.o.pressureSize, pressureOpacity: this.o.pressureOpacity,
           direct: target.gray, lockAlpha: L && L.lockAlpha && mode !== 'erase',
         });
         const p = { x: ev.x, y: ev.y, pressure: ev.pressure };
@@ -97,19 +107,33 @@
         if (!this.stroke) return;
         const st = this.stroke;
         if (this.o.smoothing > 0) st.move({ x: ev.x, y: ev.y, pressure: this.lazy.pressure });
-        const t0 = this.target, cr = !this.token && st.rect && U.rectIntersect(U.rectInt(st.rect), { x: 0, y: 0, w: t0.canvas.width, h: t0.canvas.height });
-        const beforeRect = cr ? U.copyCanvas(t0.canvas, cr) : null;
-        const rect = st.commit();
-        if (st.direct) this.target.after(st.dirtyMove || rect);
-        if (this.target.layer) { this.target.layer.override = null; this.target.layer.touch(); }
         const t = this.target;
+        const docRect = st.rect ? { x: st.rect.x + t.ox, y: st.rect.y + t.oy, w: st.rect.w, h: st.rect.h } : null;
+        const outsideSel = doc.selection.bounds && docRect && !U.rectIntersect(docRect, doc.selection.bounds);
+        if (outsideSel && !st.direct) {
+          if (t.layer) { t.layer.override = null; t.layer.touch(); }
+          this.stroke = null; this.target = null; this.token = null; this.needPreview = false;
+          KS.toast('Trait hors de la sélection active (Ctrl+D pour désélectionner)', 'info', 2600);
+          doc.changed();
+          return;
+        }
+        const cr = !this.token && st.rect && U.rectIntersect(U.rectInt(st.rect), { x: 0, y: 0, w: t.canvas.width, h: t.canvas.height });
+        const beforeRect = cr ? U.copyCanvas(t.canvas, cr) : null;
+        const rect = st.commit();
+        if (st.direct) t.after(st.dirtyMove || rect);
+        if (t.layer) { t.layer.override = null; t.layer.touch(); }
         if (this.token) T.commitHist(doc, t, this.token, rect, cfg.histName, cfg.icon);
         else if (cr) { KS.Hist.commitRect(doc, cfg.histName, t.layer, cr, beforeRect, cfg.icon); KS.emit('layer-pixels', doc); }
         this.lastPoint = { x: ev.x, y: ev.y, pressure: ev.pressure }; this.lastDoc = doc;
-        this.stroke = null; this.target = null;
+        this.stroke = null; this.target = null; this.token = null; this.needPreview = false;
         doc.changed(rect ? { x: rect.x + t.ox, y: rect.y + t.oy, w: rect.w, h: rect.h } : undefined);
       },
-      cancel() { if (this.target && this.target.layer) { this.target.layer.override = null; this.target.layer.touch(); } this.stroke = null; },
+      cancel(doc) {
+        if (this.stroke?.direct && this.token) restoreDirect(this.target, this.token);
+        if (this.target?.layer) { this.target.layer.override = null; this.target.layer.touch(); }
+        this.stroke = null; this.target = null; this.token = null; this.needPreview = false;
+        doc?.changed();
+      },
       key(e) { return brushKeys(this, e); },
       overlay(ctx) { T.drawBrushCursor(ctx, this.o.size); },
     });
@@ -169,7 +193,7 @@
       this.stroke = null; this.target = null;
       doc.changed(rect ? { x: rect.x + t.ox, y: rect.y + t.oy, w: rect.w, h: rect.h } : undefined);
     },
-    cancel() { if (this.target) { this.target.layer.override = null; this.target.layer.touch(); } this.stroke = null; },
+    cancel(doc) { if (this.target) { this.target.layer.override = null; this.target.layer.touch(); } this.stroke = null; this.target = null; this.token = null; this.need = false; doc?.changed(); },
     key(e) { return brushKeys(this, e); },
     overlay(ctx) {
       T.drawBrushCursor(ctx, this.o.size);
@@ -356,7 +380,7 @@
       T.commitHist(doc, t, tok, null, 'Dégradé', 'gradient');
       doc.changed();
     },
-    cancel() { if (this.target?.layer) { this.target.layer.override = null; this.target.layer.touch(); } this.target = null; },
+    cancel(doc) { if (this.target?.layer) { this.target.layer.override = null; this.target.layer.touch(); } this.target = null; this.need = false; doc?.changed(); },
     overlay(ctx) {
       if (!this.target) return;
       const a = V.toScreen(this.a.x, this.a.y), b = V.toScreen(this.b.x, this.b.y);

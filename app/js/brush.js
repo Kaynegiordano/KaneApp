@@ -9,7 +9,8 @@
 
   // Empreinte ronde : diamètre d, dureté h (0..1), couleur css
   function tip(d, h, color, aliased) {
-    d = Math.max(1, d);
+    d = Math.max(1, Number.isFinite(d) ? d : 1);
+    h = U.clamp(Number.isFinite(h) ? h : 1, 0, 1);
     const key = `${Math.round(d * 4)}|${Math.round(h * 100)}|${color}|${aliased ? 1 : 0}`;
     let c = tipCache.get(key);
     if (c) return c;
@@ -57,7 +58,11 @@
     } else if (pool.last && pool.last.rect) {
       const r = pool.last.rect, x = pool.buffer.getContext('2d');
       x.setTransform(1, 0, 0, 1, 0, 0); x.globalAlpha = 1; x.globalCompositeOperation = 'source-over';
-      x.clearRect(r.x - 2, r.y - 2, r.w + 4, r.h + 4);
+      if (Number.isFinite(r.x) && Number.isFinite(r.y) && Number.isFinite(r.w) && Number.isFinite(r.h)) {
+        x.clearRect(r.x - 2, r.y - 2, r.w + 4, r.h + 4);
+      } else {
+        x.clearRect(0, 0, W, H);
+      }
     }
     if (needSel && (!pool.sbuf || pool.sbuf.width !== W || pool.sbuf.height !== H)) pool.sbuf = U.canvas(W, H);
     return pool;
@@ -83,25 +88,39 @@
       this.css = this.mode === 'erase' ? '#000000' : U.hex(this.color || { r: 0, g: 0, b: 0 });
     }
     // p : { x, y, pressure } en coordonnées document
-    start(p) { this.last = p; this.rest = 0; this.dab(p.x, p.y, p.pressure); }
+    start(p) {
+      if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.y)) return;
+      const pr = Number.isFinite(p.pressure) ? U.clamp(p.pressure, 0.05, 1) : 1;
+      this.last = { x: p.x, y: p.y, pressure: pr };
+      this.rest = 0;
+      this.dab(p.x, p.y, pr);
+    }
     move(p) {
+      if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.y)) return;
+      const pr = Number.isFinite(p.pressure) ? U.clamp(p.pressure, 0.05, 1) : 1;
+      const np = { x: p.x, y: p.y, pressure: pr };
       const a = this.last;
-      if (!a) return this.start(p);
-      const dx = p.x - a.x, dy = p.y - a.y, dist = Math.hypot(dx, dy);
-      const step = () => Math.max(0.5, this.size * (this.pressureSize ? Math.max(0.1, p.pressure) : 1) * this.spacing);
-      let s = step(), t = s - this.rest;
-      if (dist < t) { this.rest += dist; this.last = p; return; }
+      if (!a) return this.start(np);
+      const dx = np.x - a.x, dy = np.y - a.y, dist = Math.hypot(dx, dy);
+      if (dist < 1e-6) { this.last = np; return; }
+      const stepFor = pv => Math.max(0.5, this.size * (this.pressureSize ? Math.max(0.1, pv) : 1) * this.spacing);
+      let s = stepFor(pr), t = Math.max(0, s - this.rest);
+      if (dist < t) { this.rest += dist; this.last = np; return; }
       while (t <= dist) {
         const k = t / dist;
-        this.dab(a.x + dx * k, a.y + dy * k, a.pressure + (p.pressure - a.pressure) * k);
-        s = step(); t += s;
+        const ip = a.pressure + (pr - a.pressure) * k;
+        this.dab(a.x + dx * k, a.y + dy * k, ip);
+        s = stepFor(ip);
+        t += s;
       }
-      this.rest = dist - (t - s);
-      this.last = p;
+      this.rest = Math.max(0, dist - (t - s));
+      this.last = np;
     }
     dab(x, y, pr) {
-      const size = this.size * (this.pressureSize ? Math.max(0.05, pr) : 1);
-      const alpha = this.flow * (this.pressureOpacity ? pr : 1);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+      pr = Number.isFinite(pr) ? U.clamp(pr, 0.05, 1) : 1;
+      const size = Math.max(0.5, this.size * (this.pressureSize ? Math.max(0.05, pr) : 1));
+      const alpha = U.clamp(this.flow * (this.pressureOpacity ? pr : 1), 0, 1);
       const tx = x - this.t.ox, ty = y - this.t.oy;
       const r = size / 2;
       let dx = tx - r, dy = ty - r;
@@ -116,12 +135,23 @@
       const ctx = this.direct ? this.t.canvas.getContext('2d') : this.bctx;
       if (this.direct) {
         // directement sur la cible (masques) : on rogne l'empreinte à la sélection
-        const S = tp.width, small = U.canvas(S, S), sx = small.getContext('2d');
-        sx.drawImage(tp, 0, 0);
-        if (this.sel) { sx.globalCompositeOperation = 'destination-in'; sx.drawImage(this.sel, -(dx - (tp.width - size) / 2 + this.t.ox), -(dy - (tp.width - size) / 2 + this.t.oy)); }
-        ctx.globalAlpha = alpha * this.opacity;
+        const px = dx - (tp.width - size) / 2, py = dy - (tp.width - size) / 2;
+        ctx.globalAlpha = U.clamp(alpha * this.opacity, 0, 1);
         ctx.globalCompositeOperation = 'source-over';
-        ctx.drawImage(small, dx - (tp.width - size) / 2, dy - (tp.width - size) / 2);
+        if (this.sel) {
+          const S = tp.width;
+          if (!this._ds || this._ds.width !== S || this._ds.height !== S) this._ds = U.canvas(S, S);
+          const small = this._ds, sx = small.getContext('2d');
+          sx.globalCompositeOperation = 'source-over';
+          sx.clearRect(0, 0, S, S);
+          sx.drawImage(tp, 0, 0);
+          sx.globalCompositeOperation = 'destination-in';
+          sx.drawImage(this.sel, -(px + this.t.ox), -(py + this.t.oy));
+          sx.globalCompositeOperation = 'source-over';
+          ctx.drawImage(small, px, py);
+        } else {
+          ctx.drawImage(tp, px, py);
+        }
         ctx.globalAlpha = 1;
         this.dirtyMove = U.rectUnion(this.dirtyMove, box);
         return;
@@ -170,9 +200,37 @@
       return s;
     }
     _applyTo(ctx, r) {
+      const op = this.mode === 'erase' ? 'destination-out' : KS.blendOp(this.blend || 'normal');
+      const buf = this._clippedBuffer(r);
+      if (this.lockAlpha && this.mode !== 'erase') {
+        if (op === 'source-over') {
+          ctx.globalAlpha = this.opacity;
+          ctx.globalCompositeOperation = 'source-atop';
+          ctx.drawImage(buf, 0, 0);
+          ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+          return;
+        }
+        // Verrouillage de la transparence + mode de fusion : on compose sur un tampon rogné puis on réapplique l'alpha d'origine
+        const z = r || { x: 0, y: 0, w: ctx.canvas.width, h: ctx.canvas.height };
+        if (z.w > 0 && z.h > 0) {
+          const tmp = U.canvas(z.w, z.h), tx = tmp.getContext('2d');
+          tx.drawImage(ctx.canvas, z.x, z.y, z.w, z.h, 0, 0, z.w, z.h);
+          tx.globalAlpha = this.opacity;
+          tx.globalCompositeOperation = op;
+          tx.drawImage(buf, z.x, z.y, z.w, z.h, 0, 0, z.w, z.h);
+          tx.globalAlpha = 1;
+          tx.globalCompositeOperation = 'destination-in';
+          tx.drawImage(ctx.canvas, z.x, z.y, z.w, z.h, 0, 0, z.w, z.h);
+          ctx.globalAlpha = 1;
+          ctx.globalCompositeOperation = 'copy';
+          ctx.drawImage(tmp, z.x, z.y);
+          ctx.globalCompositeOperation = 'source-over';
+        }
+        return;
+      }
       ctx.globalAlpha = this.opacity;
-      ctx.globalCompositeOperation = this.mode === 'erase' ? 'destination-out' : this.lockAlpha ? 'source-atop' : 'source-over';
-      ctx.drawImage(this._clippedBuffer(r), 0, 0);
+      ctx.globalCompositeOperation = op;
+      ctx.drawImage(buf, 0, 0);
       ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
     }
     // Aperçu : copie du calque + tampon. La copie est faite une fois ; ensuite seules les

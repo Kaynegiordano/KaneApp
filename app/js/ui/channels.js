@@ -16,7 +16,7 @@
       for (let i = 0; i < s.length; i += 4) { o[i] = 255; o[i + 1] = 30; o[i + 2] = 40; o[i + 3] = (255 - s[i]) * 0.5; }
       ch.overlay.getContext('2d').putImageData(out, R.x, R.y);
     }
-    d.changed();
+    KS.requestRender();
   };
   // Niveaux de gris → masque alpha de sélection
   const grayToMask = (d, gray) => {

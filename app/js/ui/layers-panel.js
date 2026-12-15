@@ -90,6 +90,7 @@
         thumb.addEventListener('click', e => {
           if (e.ctrlKey) { e.stopPropagation(); KS.cmd.selectFromLayer(L, e.shiftKey ? 'add' : e.altKey ? 'sub' : 'new'); return; }
           if (L.editMask) { L.editMask = false; KS.emit('layers', doc); }
+          if (doc.maskView) { doc.maskView = null; KS.requestRender(); }
         });
         row.appendChild(thumb);
         if (L.mask) {
