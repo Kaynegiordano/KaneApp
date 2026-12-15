@@ -747,6 +747,41 @@ ipcMain.handle('open-forge-output', async (_e, sub) => {
   await ensureDir(d);
   if (fs.existsSync(d)) shell.openPath(d);
 });
+// « Afficher dans l'Explorateur » : retrouve le PNG enregistré par Forge (<n°>-<graine>.png dans <studio>\<txt2img|img2img|inpaint>\<jour>)
+// et le sélectionne dans l'Explorateur ; à défaut, ouvre le dossier du jour.
+ipcMain.handle('studio-reveal', async (_e, q = {}) => {
+  const root = outputPaths.directory('studio');
+  const subs = q.kind === 'img2img' ? ['img2img', 'inpaint'] : q.kind === 'txt2img' ? ['txt2img'] : ['txt2img', 'img2img', 'inpaint'];
+  const seed = /^\d+$/.test(String(q.seed ?? '')) ? String(q.seed) : null;
+  const re = seed ? new RegExp('^\\d+-' + seed + '(?:-[^.\\\\/]*)?\\.(?:png|jpe?g|webp)$', 'i') : null;
+  let best = null;
+  if (re) for (const sub of subs) {
+    const base = path.join(root, sub);
+    let days = [];
+    try { days = (await fs.promises.readdir(base, { withFileTypes: true })).filter(d => d.isDirectory()).map(d => d.name).sort().reverse().slice(0, 31); } catch { continue; }
+    for (const day of [...days, '']) {
+      const dir = path.join(base, day);
+      let files = [];
+      try { files = await fs.promises.readdir(dir); } catch { continue; }
+      for (const f of files) {
+        if (!re.test(f)) continue;
+        const full = path.join(dir, f), st = await fs.promises.stat(full).catch(() => null);
+        // le nom exact <n°>-<graine>.png passe devant les variantes (-before-highres…), puis le plus récent
+        const exact = /^\d+-\d+\.\w+$/.test(f) ? 1 : 0;
+        if (st && st.isFile() && (!best || exact > best.exact || (exact === best.exact && st.mtimeMs > best.t))) best = { p: full, t: st.mtimeMs, exact };
+      }
+      if (best) break;
+    }
+    if (best) break;
+  }
+  if (best) { shell.showItemInFolder(best.p); return { ok: true, path: best.p }; }
+  const t = q.time ? new Date(q.time) : new Date(), pad = n => String(n).padStart(2, '0');
+  const day = `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}`;
+  const folder = [path.join(root, subs[0], day), path.join(root, subs[0]), root].find(d => fs.existsSync(d)) || root;
+  try { await ensureDir(folder); } catch { /* rien */ }
+  shell.openPath(folder);
+  return { ok: false, folder };
+});
 // Fiche d'un LoRA, au même format que l'éditeur de Forge (<lora>.json à côté du fichier), et son aperçu
 ipcMain.handle('lora-meta-write', async (_e, name, meta, preview) => {
   try {

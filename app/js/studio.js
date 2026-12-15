@@ -1306,6 +1306,15 @@
     renderGallery();
     renderFilm();
   }
+  // « Afficher dans l'Explorateur » : le PNG enregistré par Forge (retrouvé par sa graine), sinon le dossier du jour
+  async function revealItem(it) {
+    if (!it || !N || !N.studioReveal) return;
+    const seed = it.seed ?? (/\bSeed: (\d+)/.exec(it.info || '') || [])[1];
+    try {
+      const r = await N.studioReveal({ kind: it.kind, seed, time: it.time || Date.now() });
+      if (!r || !r.ok) KS.toast(FX.saveImages === false ? 'Enregistrement automatique désactivé (Réglages) : ouverture du dossier des images' : 'Fichier de cette image introuvable : ouverture du dossier des images', 'info', 4500);
+    } catch (e) { KS.toast('Explorateur impossible à ouvrir : ' + (e.message || e), 'err', 5000); }
+  }
   // image de la galerie, décodée pour l'action demandée
   const galleryItem = async g => ({ ...g, canvas: g.canvas || await U.canvasFromBlob(g.blob) });
   const galleryMedia = g => {
@@ -1770,6 +1779,7 @@
       const im = h('img', { src: it.url, alt: '' });
       KS.preview.mount(main, im, { identity: it, width: it.canvas.width, height: it.canvas.height, clickOpen: true, menu: () => [
         { label: 'Enregistrer…', icon: 'save', action: () => saveItem(it) },
+        N && N.studioReveal ? { label: 'Afficher dans l’Explorateur', icon: 'folder-open', action: () => revealItem(it) } : null,
         { label: 'Ouvrir dans Retouche', icon: 'file-plus', action: () => sendTo('edit', it) },
         { label: 'Ajouter en calque', icon: 'layers', action: () => addAsLayer(it), disabled: !D() },
         { label: 'Envoyer vers Img2Img', icon: 'image', action: () => sendTo('img2img', it) },
@@ -1841,6 +1851,14 @@
     fillEl(f, h('div.fx-film-h', { text: 'Séance', title: 'Les images de cette séance · ← → pour passer de l’une à l’autre' }), ...SD.gallery.map(g => {
       const t = h('img' + (cur && cur.gid === g.id ? '.on' : ''), { src: g.thumb, alt: '', loading: 'lazy', title: (g.info || '').split('\n')[0].slice(0, 160) || 'Image de la séance' });
       t.addEventListener('click', () => showGallery(g));
+      t.addEventListener('contextmenu', e => {
+        e.preventDefault(); e.stopPropagation();
+        ui.menu([
+          { label: 'Afficher dans l’Explorateur', icon: 'folder-open', action: () => revealItem(g), disabled: !(N && N.studioReveal) },
+          { label: 'Voir cette image', icon: 'eye', action: () => showGallery(g) },
+          { label: 'Copier l’image', icon: 'copy', action: () => g.blob ? KS.preview.copy(g.blob) : KS.preview.copy(g.canvas) },
+        ], e.clientX, e.clientY);
+      });
       return t;
     }));
     const on = f.querySelector('img.on'); if (on) on.scrollIntoView({ block: 'nearest' });
@@ -2289,7 +2307,8 @@
           { label: 'Envoyer vers Inpaint', icon: 'brush', action: use(x2 => sendTo('inpaint', x2)) },
           { label: 'Réutiliser ces réglages (Créer)', icon: 'history', action: () => sendTo('txt2img', it), disabled: !it.info },
           { label: 'Copier l’image', icon: 'copy', action: () => it.blob ? KS.preview.copy(it.blob) : KS.preview.copy(it.canvas) },
-        ], x, y);
+          N && N.studioReveal ? { label: 'Afficher dans l’Explorateur', icon: 'folder-open', action: () => revealItem(it) } : null,
+        ].filter(Boolean), x, y);
       };
       cell.addEventListener('click', () => { const r = cell.getBoundingClientRect(); openMenu(r.left, r.bottom + 4); });
       cell.addEventListener('contextmenu', e => { e.preventDefault(); openMenu(e.clientX, e.clientY); });

@@ -204,6 +204,7 @@ contextBridge.exposeInMainWorld('ksNative', {
   forgeRefreshCheckpoints: base => ipcRenderer.invoke('forge-refresh-checkpoints', base),
   forgePresetsWrite: presets => ipcRenderer.invoke('forge-presets-write', presets),
   openForgeOutput: sub => ipcRenderer.invoke('open-forge-output', sub),
+  studioReveal: q => ipcRenderer.invoke('studio-reveal', q),
   loraMetaWrite: (name, meta, preview) => ipcRenderer.invoke('lora-meta-write', name, meta, preview),
   pickFolder: title => ipcRenderer.invoke('pick-folder', title),
   forgeCatalog: base => ipcRenderer.invoke('forge-catalog', base),

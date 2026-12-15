@@ -65,6 +65,7 @@ window.ksNative = {
   forgeInterrupt: async () => { window.interrupts++; window.releaseGeneration?.(); window.releaseGeneration = null; return { ok: true }; },
   forgeProgress: async () => ({ ok: true, progress: 0.5 }),
   openDialog: async () => window.pickFiles || [],
+  studioReveal: async q => { (window.reveals ||= []).push(q); return { ok: true, path: 'x' }; },
   loraMetaWrite: async (name, meta, preview) => { (window.loraMetas ||= []).push({ name, meta, preview }); return { ok: true }; },
   saveFiles: async (title, files) => { window.cutFiles = files; return { ok: true, written: files.map(f => f.name) }; }
 };
@@ -525,6 +526,14 @@ async function scenario() {
   await new Promise(r => setTimeout(r, 80));
   assert(window.txtCalls.length === beforeStop + 1, 'Interrompre arrête immédiatement la génération infinie');
   window.holdGeneration = false;
+  // Afficher dans l'Explorateur depuis la liste des images de la séance
+  await wait(() => !!document.querySelector('.fx-film img'));
+  document.querySelector('.fx-film img').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 200 }));
+  const revealMi = [...document.querySelectorAll('.menu .mi')].find(i => i.textContent.includes('Afficher dans l’Explorateur'));
+  assert(!!revealMi, 'Le clic droit sur une image de la séance propose Afficher dans l’Explorateur');
+  revealMi.click();
+  await wait(() => (window.reveals || []).length === 1);
+  assert(window.reveals[0].kind === 'txt2img' && String(window.reveals[0].seed) === '84', 'L’Explorateur est demandé pour le bon fichier (txt2img, graine 84) : ' + JSON.stringify(window.reveals[0]));
   await KS.cmd.openStudioTab('img2img');
   await click('Inpaint');
   await click('Peindre le masque');
