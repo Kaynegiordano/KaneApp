@@ -36,16 +36,21 @@
   const pngBytes = async c => new Uint8Array(await (await U.blobFromCanvas(c)).arrayBuffer());
 
   const DEFAULTS = () => ({
+    v: 2,
     enabled: false,
     model: 'auto',
     strength: 1.0,
     start: 0.0,
-    end: 0.9,
+    end: 0.85,
+    cfg_boost: 0.65,
     body: true,
     hands: true,
     face: true,
     feet: true,
-    auto_tags: false,
+    auto_tags: true,
+    align_prompt: true,
+    thick: false,
+    tame_kanedraw: true,
     refOpacity: 0.32,
   });
 
@@ -58,8 +63,21 @@
 
   function ensureOpts(k) {
     const st = C.FX[k];
-    if (!st.kctrl || typeof st.kctrl !== 'object') st.kctrl = DEFAULTS();
-    else st.kctrl = { ...DEFAULTS(), ...st.kctrl };
+    if (!st.kctrl || typeof st.kctrl !== 'object') {
+      st.kctrl = DEFAULTS();
+    } else {
+      const oldV = +st.kctrl.v || 1;
+      st.kctrl = { ...DEFAULTS(), ...st.kctrl };
+      if (oldV < 2) {
+        if (+st.kctrl.strength <= 0.91) st.kctrl.strength = 1.0;
+        if (+st.kctrl.end <= 0.76) st.kctrl.end = 0.85;
+        st.kctrl.auto_tags = true;
+        st.kctrl.align_prompt = true;
+        st.kctrl.cfg_boost = 0.65;
+        st.kctrl.tame_kanedraw = true;
+        st.kctrl.v = 2;
+      }
+    }
     return st.kctrl;
   }
 
@@ -527,9 +545,10 @@
         personPicker,
         select('Modèle ANIMA', modelOpts, opts, 'model', 'Poids dans models/ControlNet', () => C.save()),
         dlBox.childElementCount ? dlBox : null,
-        slider('Force du contrôle', opts, 'strength', 0, 1.5, 0.05, '0,8–1,1 : pose fidèle tout en gardant le style ANIMA', () => C.save()),
+        slider('Force du contrôle', opts, 'strength', 0, 1.5, 0.05, '0,9–1,15 : pose fidèle tout en gardant le style ANIMA', () => C.save()),
+        slider('Priorité à la pose (boost CFG)', opts, 'cfg_boost', 0, 1.2, 0.05, 'Amplifie uniquement le squelette en début de génération sans altérer le décor ni les LoRA', () => C.save()),
         slider('Début du guidage', opts, 'start', 0, 0.9, 0.05, 'Part du débruitage où la pose commence', () => C.save()),
-        slider('Fin du guidage', opts, 'end', 0.1, 1.0, 0.05, '0,85–1,0 : recommandé sur ANIMA / Beta57 pour tenir bras et mains', () => C.save()),
+        slider('Fin du guidage', opts, 'end', 0.1, 1.0, 0.05, '0,8–0,95 : recommandé sur ANIMA / Beta57', () => C.save()),
         h('div.kp-parts',
           h('span.fx-lbl', { text: 'Parties envoyées au modèle' }),
           h('div.kp-checks',
@@ -537,7 +556,9 @@
             check('Mains', opts, 'hands', '', () => { C.save(); redraw(); }),
             check('Visage', opts, 'face', '', () => { C.save(); redraw(); }),
             check('Pieds', opts, 'feet', '', () => { C.save(); redraw(); }))),
-        check('Ajouter automatiquement les balises de pose à l’invite', opts, 'auto_tags', 'Cadrage, orientation et posture déduits du squelette', () => C.save()),
+        check('Ajouter les balises de pose à l’invite', opts, 'auto_tags', 'Cadrage, orientation et posture déduits du squelette', () => C.save()),
+        check('Adapter les positions contradictoires de l’invite', opts, 'align_prompt', 'Corrige gauche/droite ou debout/assis dans le texte s’ils contredisent la pose', () => C.save()),
+        check('Traits épais (poses difficiles)', opts, 'thick', 'Épaissit le squelette pour forcer les bras ou postures complexes', () => C.save()),
         sess.refCanvas ? slider('Opacité de l’image de référence', opts, 'refOpacity', 0, 1, 0.05, '', () => { C.save(); redraw(); }) : null,
         h('div.fx-info', { text: 'Glisser une articulation pour la corriger · Glisser le torse (ou Alt) pour déplacer · Molette pour agrandir/réduire.' }),
       );
@@ -586,12 +607,16 @@
           model: opts.model || 'auto',
           strength: +opts.strength || 1.0,
           start: +opts.start || 0.0,
-          end: +opts.end || 0.9,
+          end: +opts.end || 0.85,
+          cfg_boost: opts.cfg_boost != null ? +opts.cfg_boost : 0.65,
           body: opts.body !== false,
           hands: opts.hands !== false,
           face: opts.face !== false,
           feet: opts.feet !== false,
-          auto_tags: !!opts.auto_tags,
+          auto_tags: opts.auto_tags !== false,
+          align_prompt: opts.align_prompt !== false,
+          thick: !!opts.thick,
+          tame_kanedraw: opts.tame_kanedraw !== false,
           pose: clone(sess.pose),
         }],
       },
