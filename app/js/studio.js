@@ -1295,6 +1295,9 @@
       // zone que le moteur n'a pas pu repeindre (mémoire vidéo…) : elle était laissée telle quelle sans rien dire
       const failed = items.flatMap(it => (it.kdReport || []).filter(z => z.result === 'échec'));
       if (failed.length) KS.toast('Kane Detailer n’a pas pu repeindre : ' + [...new Set(failed.map(z => z.label))].join(', ') + '. Voir « Zones repeintes » pour la refaire.', 'err', 9000);
+      // zone où le juge a préféré garder l'original : prévenir plutôt que laisser croire à un défaut de sauvegarde
+      const kept = items.flatMap(it => (it.kdReport || []).filter(z => z.result === 'gardée'));
+      if (kept.length) KS.toast('Kane Detailer : le juge a gardé l’original pour ' + [...new Set(kept.map(z => z.label))].join(', ') + ' (voir « Zones repeintes »).', 'info', 7000);
     }
     return items;
   }
