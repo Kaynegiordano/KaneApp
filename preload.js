@@ -4,7 +4,7 @@ const { contextBridge, ipcRenderer, webUtils, webFrame } = require('electron');
 // Ce préchargement tourne aussi dans les cadres des espaces intégrés (nodeIntegrationInSubFrames) :
 //   - la page de Kanevas reçoit ksNative ;
 //   - le cadre de KaneClip (kaneclip/app, espace « Vidéo ») reçoit kcNative, relié aux canaux « kc:… » ;
-//   - le cadre de Wallpaper Engine Animator (127.0.0.1:8780) ouvre le projet demandé par Kanevas (?kv_projet=…) ;
+//   - le cadre de KaneMotion (127.0.0.1:8780) ouvre le projet demandé par KaneApp (?kv_projet=…) ;
 //   - les autres cadres (ComfyUI…) ne reçoivent rien.
 if (!process.isMainFrame) {
   const loc = window.location;
@@ -205,6 +205,7 @@ contextBridge.exposeInMainWorld('ksNative', {
   forgePresetsWrite: presets => ipcRenderer.invoke('forge-presets-write', presets),
   openForgeOutput: sub => ipcRenderer.invoke('open-forge-output', sub),
   studioReveal: q => ipcRenderer.invoke('studio-reveal', q),
+  studioHistory: opts => ipcRenderer.invoke('studio-history', opts),
   loraMetaWrite: (name, meta, preview) => ipcRenderer.invoke('lora-meta-write', name, meta, preview),
   pickFolder: title => ipcRenderer.invoke('pick-folder', title),
   forgeCatalog: base => ipcRenderer.invoke('forge-catalog', base),
@@ -234,7 +235,7 @@ contextBridge.exposeInMainWorld('ksNative', {
   updateInstall: () => ipcRenderer.send('update-install'),
   onUpdateStatus: fn => ipcRenderer.on('update-status', (_e, s) => fn(s)),
   setZoom: f => webFrame.setZoomFactor(f),
-  // espaces intégrés : ComfyUI, Wallpaper Engine Animator, Vidéo (KaneClip)
+  // espaces intégrés : ComfyUI, KaneMotion, Vidéo (KaneClip)
   svcStatus: id => ipcRenderer.invoke('svc-status', id),
   svcStart: id => ipcRenderer.invoke('svc-start', id),
   svcStop: (id, explicit) => ipcRenderer.invoke('svc-stop', id, explicit),
@@ -264,10 +265,14 @@ contextBridge.exposeInMainWorld('ksNative', {
   animationScene: dossier => ipcRenderer.invoke('animation-scene', dossier),
   animationWriteDocument: (dossier, data) => ipcRenderer.invoke('animation-write-document', dossier, data),
   animationGPUState: () => ipcRenderer.invoke('animation-gpu-state'),
+  animationGpuAcquire: route => ipcRenderer.invoke('animation-gpu-acquire', route),
   animationGpuRelease: () => ipcRenderer.invoke('animation-gpu-release'),
   onAnimationGPU: fn => ipcRenderer.on('animation-gpu', (_e, state) => fn(state)),
   runtimeMigrationState: () => ipcRenderer.invoke('runtime-migration-state'),
   runtimeMigrationRun: action => ipcRenderer.invoke('runtime-migration-run', action),
   onRuntimeMigration: fn => ipcRenderer.on('runtime-migration', (_e, state) => fn(state)),
+});
+contextBridge.exposeInMainWorld('kane', {
+  studioHistory: opts => ipcRenderer.invoke('studio-history', opts),
 });
 }

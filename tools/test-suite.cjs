@@ -10,8 +10,10 @@ const root = process.env.KANEVAS_TEST_ROOT || path.join(__dirname, '..');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kanevas-suite-'));
 app.setPath('userData', path.join(tmp, 'profile'));
 const kc = require(path.join(root, 'kaneclip-host.cjs')); kc.registerScheme();
-let win, store, servers = [], errors = [], updates = 0, gpuReleases = 0, animationState = 'libre', animationPosts = 0;
+let win, store, servers = [], errors = [], updates = 0, gpuReleases = 0, animationRunning = false, animationPosts = 0, activeDossier = null;
 const projects = path.join(tmp, 'output', 'animation'); fs.mkdirSync(projects, {recursive:true});
+fs.mkdirSync(path.join(projects, '_exports'), { recursive: true });
+fs.writeFileSync(path.join(projects, '_exports', 'kanemotion_demo.mp4'), Buffer.from('mp4-demo'));
 fs.mkdirSync(path.join(tmp, 'wallpaper-engine-animator'), { recursive: true });
 fs.writeFileSync(path.join(tmp, 'wallpaper-engine-animator', 'config.json'), JSON.stringify({ projets: projects }));
 const legacyProject=path.join(tmp,'wallpaper-engine-animator','Ancien projet');
@@ -60,7 +62,7 @@ async function scenario() {
   const gpuVisible = () => { const r = document.querySelector('#gpu-status').getBoundingClientRect(); return r.height >= 20 && r.bottom <= innerHeight && r.width <= innerWidth; };
   check(gpuVisible() && document.querySelector('#gpu-status').dataset.state === 'ready', 'VRAM du pilote visible dès le Projet');
   const navLabels = [...document.querySelectorAll('#kane-nav .ws-btn')].map(b => b.textContent).join('|');
-  check(navLabels === 'Projet|Retouche|Studio IA|Lora Studio|Animation Live2D|Vidéo IA|Kane DLSS|Montage', 'Navigation complète avec Lora Studio et Kane DLSS intégrés, Montage en dernier : ' + navLabels);
+  check(navLabels === 'Projet|Retouche|Studio IA|Lora Studio|KaneMotion|Vidéo IA|Kane DLSS|Montage', 'Navigation complète avec Lora Studio, KaneMotion et Kane DLSS intégrés, Montage en dernier : ' + navLabels);
   document.querySelector('.ws-btn[data-v="video"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 600, clientY: 80 }));
   check([...document.querySelectorAll('.menu .mi .lb')].some(b => b.textContent === 'Arrêter'), 'Le clic droit sur une app propose Arrêter');
   KS.ui.closeMenus();
@@ -89,7 +91,7 @@ async function scenario() {
   KS.prefs.libraryCount = 48; KS.emit('prefs');
   check(cards() === S.project.items.length && document.querySelector('#suite-home .suite-count').value === '48', 'Le nombre se règle aussi dans la bibliothèque');
   await S.animate(second); check(S.project.animation?.item === second.id && WX.el.wallpaper.ready, 'Création et liaison d’une animation par le véritable pont preload');
-  check(gpuVisible(), 'VRAM visible dans Animation avec son cadre intégré');
+  check(gpuVisible(), 'VRAM visible dans KaneMotion avec son cadre intégré');
   const dossier = S.project.animation.dossier;
   await S.resumeAnimation(); check(S.project.animation.dossier === dossier, 'Reprendre l’animation conserve son projet et ses zones');
   const canceled = S.animate(first); await wait(() => KS.modalOpen()); click('Annuler'); await canceled;
@@ -98,6 +100,13 @@ async function scenario() {
   check(!wrongSize.ok && wrongSize.error.includes('Dimensions'), 'Une source de dimensions différentes ne remplace pas la scène peinte');
   const updating = S.animate(first); await wait(() => KS.modalOpen()); click('Mettre à jour la source'); await updating;
   check(S.project.animation.dossier === dossier && S.project.animation.item === first.id, 'Mise à jour de la source sans créer une autre animation');
+  const kmOutputs = await KS.native.svcOutputs('wallpaper', 50);
+  check(kmOutputs.some(it => it.name === 'kanemotion_demo.mp4'), 'svcOutputs scanne aussi _exports/*.mp4 de KaneMotion');
+  const fromStudioBlob = await KS.util.blobFromCanvas(top);
+  const fromStudio = await S.animateFromStudio({ blob: fromStudioBlob, name: 'StudioDemo', prompt: 'anime portrait, soft light' });
+  check(fromStudio.ok && !!fromStudio.dossier && WX.cur === 'wallpaper', 'KS.suite.animateFromStudio envoie le PNG dans KaneMotion et bascule sur l’espace');
+  // Re-lier le projet au dossier principal pour les vérifications suivantes
+  await S.resumeAnimation();
   await S.toVideo(second); const video = await WX.request('video', 'state');
   check(video.media.length === 1 && video.events >= 1, 'Ajout sur la vraie timeline KaneClip depuis la bibliothèque');
   const timelineBefore = JSON.parse((await KS.native.suiteCall('videoRead', { project: S.project.id })).value.data).events;
@@ -156,27 +165,24 @@ async function scenario() {
 app.whenReady().then(async () => {
   try {
     await listen(8780, async (req, res) => {
-      if (req.url === '/api/projets') return json(res, fs.readdirSync(projects).map(dossier => ({ dossier, titre: dossier, anime: false })));
-      if (req.url === '/api/forge') return json(res, { pret: false, lanceur: false });
-      if (req.url.endsWith('/etat')) return json(res, { etat: animationState, lignes: [], etapes: [] });
-      if (/\/(animer|super|video|sam)$/.test(req.url) && req.method === 'POST') {
+      if (req.url === '/api/project') return json(res, { appName: 'KaneMotion', dossier: activeDossier || 'Animation-test' });
+      if (req.url === '/api/projets') return json(res, fs.readdirSync(projects).filter(d => !d.startsWith('_')).map(dossier => ({ dossier, titre: dossier, anime: false })));
+      if (req.url === '/api/status') return json(res, { running: animationRunning, step: animationRunning ? 'Rendu IA…' : 'Prêt', dossier: activeDossier || 'Animation-test' });
+      if (req.url === '/api/vram/free' && req.method === 'POST') { req.resume(); return json(res, { ok: true }); }
+      if (/^\/api\/(upload|hair\/auto|bg-flow\/auto|bones\/auto|rig|inpaint\/forge|layers\/(detach|preview)|normals\/rebuild|video\/start)$/.test(req.url) && req.method === 'POST') {
         req.resume(); animationPosts++;
-        if (req.url.endsWith('/sam')) return json(res, { masque: 'test' });
-        animationState = 'en cours'; setTimeout(() => { animationState = 'fini'; }, 250);
-        return json(res, { lance: true });
+        animationRunning = true;
+        setTimeout(() => { animationRunning = false; }, 350);
+        return json(res, { ok: true, running: true });
       }
-      if (req.url.includes('/image?') || req.url.endsWith('/vignette')) {
-        res.setHeader('Content-Type', 'image/png'); return res.end(fs.readFileSync(path.join(projects, decodeURIComponent(req.url.split('/')[2]), 'scene.png')));
-      }
-      if (req.url.includes('/enregistre')) { req.resume(); return json(res, { ok: true }); }
-      if (req.url.includes('/fichier/')) { res.statusCode = 404; return res.end('Absent'); }
       if (req.url === '/api/nouveau') {
         let text = ''; for await (const b of req) text += b; const body = JSON.parse(text), dossier = 'Animation-test';
+        activeDossier = dossier;
         fs.mkdirSync(path.join(projects, dossier), { recursive: true }); fs.writeFileSync(path.join(projects, dossier, 'scene.png'), Buffer.from(body.image.split(',')[1], 'base64'));
         return json(res, { dossier });
       }
-      if (process.env.KANEVAS_TEST_WALLPAPER_HTML) { res.setHeader('Content-Type', 'text/html; charset=utf-8'); return res.end(fs.readFileSync(process.env.KANEVAS_TEST_WALLPAPER_HTML)); }
-      res.setHeader('Content-Type', 'text/html'); res.end('<html><head></head><body><header id="haut"><span class="logo"></span><button id="animer">Animer</button><button id="videoBtn">Vidéo</button><button id="oPeindre"></button><button id="oApercu"></button><button id="superBtn"></button><span id="statut">Prêt</span></header><script>let P=null,IW=128,IH=64;async function enregistre(){} async function chargeProjets(){} async function ouvre(p){P=p;document.querySelector("#statut").textContent="Prêt";}</script></body></html>');
+      res.setHeader('Content-Type', 'text/html');
+      res.end('<html><head></head><body><div id="studioUI">KaneMotion</div><script>window.__kaneActiveDossier=null;window.__kaneLive2D={ready:true,getRig:()=>({width:128,height:64}),openExport(){},openVideo(){}};window.__kaneLive2DHost={async openDossier(d){window.__kaneActiveDossier=d;}};</script></body></html>');
     });
     await listen(8188, (req, res) => {
       if (req.url === '/system_stats') return json(res, {});
@@ -202,6 +208,8 @@ app.whenReady().then(async () => {
     reply('engine-start', () => { engineState = 'ready'; return engineStatus(); });
     reply('engine-stop', () => { engineState = 'off'; return engineStatus(); });
     reply('forge-status', () => ({ ok: true }));
+    reply('vram-release', () => ({ studio: 'off', comfy: 'off', kanemotion: 'freed' }));
+    reply('studio-history', () => ({ ok: true, items: [], root: path.join(tmp, 'output', 'studio') }));
     reply('gpu-memory', () => ({ ok:true, used:1302, total:16275, measuredAt:Date.now(), devices:[{name:'NVIDIA test',used:1302,total:16275}] }));
     reply('forge-catalog', () => ({ ok: true, models: [{ title: 'Studio-test', name: 'Studio-test' }], current: { model: 'Studio-test', modules: [] }, loras: [], modules: [], samplers: ['Euler'], schedulers: ['Automatic'], scripts: [], styles: [], presets: {}, upscalers: ['Lanczos'] }));
     reply('app-version', () => 'test'); reply('update-state', () => ({ state: 'none' })); reply('update-check', () => ({ state: 'none' }));
@@ -215,44 +223,21 @@ app.whenReady().then(async () => {
     const result = await win.webContents.executeJavaScript('(' + scenario.toString() + ')()');
     for (const line of result.results) console.log('OK ' + line);
     const animationFrame = win.webContents.mainFrame.frames.find(f => f.url.startsWith('http://127.0.0.1:8780/'));
-    assert.equal(await animationFrame.executeJavaScript('document.getElementById("superBtn").textContent'), 'Animation automatique');
-    const command = 'fetch("/p/Animation-test/animer", {method:"POST",body:"{}"}).then(r=>r.json())';
-    assert((await animationFrame.executeJavaScript(command)).lance);
-    assert.equal(gpuReleases, 1); assert(await win.webContents.executeJavaScript('KS.animationBusy'));
+    assert(animationFrame, 'Cadre KaneMotion présent');
+    const postRes = await animationFrame.executeJavaScript('fetch("/api/hair/auto", {method:"POST",body:"{}"}).then(r=>r.json())');
+    assert(postRes.ok);
+    assert(gpuReleases >= 1, 'Forge déchargé avant POST GPU lourd KaneMotion');
+    assert(await win.webContents.executeJavaScript('KS.animationBusy'), 'Verrou animationBusy actif pendant le POST KaneMotion');
     assert.equal(await win.webContents.executeJavaScript('KS.gen.forge(true)'), null);
-    const concurrent = await animationFrame.executeJavaScript(command);
-    assert(!concurrent.lance && animationPosts === 1 && gpuReleases === 1);
-
-    const end = Date.now() + 5000;
-    while (await win.webContents.executeJavaScript('KS.animationBusy') && Date.now() < end) await new Promise(r => setTimeout(r, 50));
-    assert.equal(gpuReleases, 2); assert.equal(animationPosts, 1);
-    await animationFrame.executeJavaScript('fetch("/p/Animation-test/sam", {method:"POST",body:"{}"}).then(r=>r.json())');
-    assert.equal(gpuReleases, 4); assert.equal(animationPosts, 2);
+    const end = Date.now() + 8000;
+    while (await win.webContents.executeJavaScript('KS.animationBusy') && Date.now() < end) await new Promise(r => setTimeout(r, 100));
+    assert(!(await win.webContents.executeJavaScript('KS.animationBusy')), 'Verrou animationBusy relâché après /api/status running === false');
+    assert.equal(animationPosts, 1);
     const invalid = await win.webContents.executeJavaScript('KS.native.animationRun("../outside", "animer", {})');
-    assert(!invalid.ok && animationPosts === 2);
-    console.log('OK Animation automatique, vrai pont du cadre, décharge Studio avant/après, réservation GPU et segmentation synchrone');
-    if (process.env.KANEVAS_TEST_WALLPAPER_HTML) {
-      const waitRenderer = async code => { for (let i=0;i<200;i++) { if (await win.webContents.executeJavaScript(code)) return; await new Promise(r=>setTimeout(r,20)); } throw new Error('Import Animation bloqué : '+code); };
-      for (const mode of ['selection','depot']) {
-        const before = await win.webContents.executeJavaScript('({item:KS.suite.project.animation.item,docs:KS.state.docs.length})');
-        await animationFrame.executeJavaScript(`(async()=>{
-          window.prompt=()=>{throw new Error('prompt interdit dans Electron')};
-          const response=await fetch('/p/Animation-test/image?import');
-          const file=new File([await response.blob()],'Image importée.png',{type:'image/png'}), dt=new DataTransfer();dt.items.add(file);
-          if (${JSON.stringify(mode)}==='selection') {const input=document.getElementById('fichier');input.files=dt.files;input.dispatchEvent(new Event('change',{bubbles:true}));}
-          else window.dispatchEvent(new DragEvent('drop',{dataTransfer:dt,bubbles:true,cancelable:true}));
-        })()`);
-        await waitRenderer('KS.modalOpen()');
-        await win.webContents.executeJavaScript('[...document.querySelectorAll(".modal button")].find(b=>b.textContent==="Nouvelle animation").click()');
-        await waitRenderer('KS.suite.project.animation.item !== '+JSON.stringify(before.item)+' && !KS.suite.tasks.some(t=>t.phase==="running")');
-        assert.equal(await win.webContents.executeJavaScript('KS.state.docs.length'),before.docs);
-        assert(await animationFrame.executeJavaScript('IW===128 && IH===64 && IMG.complete'));
-        console.log('OK Import Animation par '+mode+' : image visible, sans prompt() ni document Edition');
-      }
-      await animationFrame.executeJavaScript('creer(new File(["image invalide"],"invalide.png",{type:"image/png"}))');
-      assert(await animationFrame.executeJavaScript('document.getElementById("statut").textContent.startsWith("Ouverture impossible")'));
-      console.log('OK Une image illisible affiche une erreur au lieu de rester sur Chargement');
-    }
+    assert(!invalid.ok && animationPosts === 1);
+    assert.equal(await win.webContents.executeJavaScript('typeof window.kane?.studioHistory'), 'function');
+    assert.equal(await win.webContents.executeJavaScript('typeof KS.native?.studioHistory'), 'function');
+    console.log('OK Pont KaneMotion, verrou VRAM bidirectionnel (acquire + poll /api/status), animateFromStudio et studioHistory');
     const palettes = await win.webContents.executeJavaScript('(async()=>{const out={};for(const id of ["wallpaper","video","comfyui"]){const theme=KS.suite.theme(id);await KS.ws.request(id,"theme",theme);out[id]=theme.colors["--accent"];}return out;})()');
     for (const [id, url] of [['wallpaper', '127.0.0.1:8780'], ['video', '/kaneclip/app/'], ['comfyui', '127.0.0.1:8188']]) {
       const frame = win.webContents.mainFrame.frames.find(f => decodeURIComponent(f.url).replace(/\\/g, '/').includes(url));

@@ -66,6 +66,16 @@ window.ksNative = {
   forgeProgress: async () => ({ ok: true, progress: 0.5 }),
   openDialog: async () => window.pickFiles || [],
   studioReveal: async q => { (window.reveals ||= []).push(q); return { ok: true, path: 'x' }; },
+  studioHistory: async (opts = {}) => {
+    window.historyCalls = (window.historyCalls || []).concat([opts]);
+    const list = window.mockHistory || [];
+    const q = String(opts.query || '').toLowerCase();
+    return { ok: true, items: list.filter(x => !q || (x.name + ' ' + x.path).toLowerCase().includes(q)) };
+  },
+  readFile: async p => {
+    const item = (window.mockHistory || []).find(x => x.path === p);
+    return item ? { path: p, name: item.name, data: item.data } : { error: 'not found' };
+  },
   loraMetaWrite: async (name, meta, preview) => { (window.loraMetas ||= []).push({ name, meta, preview }); return { ok: true }; },
   saveFiles: async (title, files) => { window.cutFiles = files; return { ok: true, written: files.map(f => f.name) }; }
 };
@@ -796,6 +806,74 @@ async function scenario() {
     await wait(() => !document.querySelector('#studio').textContent.includes('Force du guide'));
     window.pickFiles = null; t.kdraw.guide_end = 0.5; t.kdraw.guide_colors = false;
     t.sampler_name = sampler; KS.prefs.fx.drawer = drawer;
+  }
+  {
+    // Nouveautés Studio IA : code mort purgé, bouton split Série/Infinie, file d'attente, bouton KaneMotion, historique disque, unification Studio 3
+    assert(typeof KS.genPanel === 'undefined' && typeof KS.cmd.generateImage === 'undefined', 'Code mort (KS.genPanel et C.generateImage) purgé');
+    await KS.cmd.openStudioTab('txt2img');
+    const splitBtn = document.querySelector('.fx-gensplit-btn');
+    assert(!!splitBtn, 'Bouton split Série / Infinie visible sous Générer');
+    splitBtn.click();
+    await wait(() => !!document.querySelector('.menu .mi'));
+    const loopMenuItems = [...document.querySelectorAll('.menu .mi')].map(x => x.textContent.trim());
+    assert(loopMenuItems.some(t => /Génération infinie/.test(t)) && loopMenuItems.some(t => /5 générations/.test(t)), 'Le menu split propose Série et Génération infinie');
+    document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+
+    // File d'attente de générations (Queue locale)
+    KS.prefs.fx.t2i.prompt = 'first prompt';
+    const nBeforeQ = window.txtCalls.length;
+    window.holdGeneration = true;
+    const p1 = KS.cmd.studioGenerate();
+    await wait(() => !!window.releaseGeneration && !!document.querySelector('.fx-queue-add'));
+    KS.prefs.fx.t2i.prompt = 'queued second prompt';
+    document.querySelector('.fx-queue-add').click();
+    assert(!document.querySelector('.fx-qbar').hidden && document.querySelectorAll('.fx-qchip').length === 1, 'La file d’attente affiche la tâche empilée');
+    assert(document.querySelector('.fx-queue-add').textContent.includes('(1)'), 'Le bouton + File affiche le compteur');
+    window.holdGeneration = false;
+    window.releaseGeneration(); window.releaseGeneration = null;
+    await p1;
+    await wait(() => window.txtCalls.length === nBeforeQ + 2);
+    assert(window.txtCalls[nBeforeQ].prompt === 'first prompt' && window.txtCalls[nBeforeQ + 1].prompt === 'queued second prompt', 'La file d’attente exécute la seconde génération avec son snapshot de prompt');
+    assert(document.querySelector('.fx-qbar').hidden, 'Une fois vidée, la barre de file se masque');
+
+    // Bouton direct « Animer dans KaneMotion »
+    const animCalls = [];
+    const origSuite = KS.suite;
+    KS.suite = { ...(origSuite || {}), animateFromStudio: async arg => { animCalls.push(arg); } };
+    const animBtn = [...document.querySelectorAll('.fx-output-actions .fx-abtn')].find(b => b.getAttribute('aria-label') === 'Animer' || /KaneMotion/.test(b.title || ''));
+    assert(!!animBtn && /KaneMotion/.test(animBtn.title), 'Le bouton Animer dans KaneMotion est présent dans la barre de sortie');
+    animBtn.click();
+    await wait(() => animCalls.length === 1);
+    assert(animCalls[0].blob instanceof Blob && animCalls[0].prompt.includes('queued second prompt'), 'Animer dans KaneMotion transmet le blob PNG et le prompt');
+    KS.suite = origSuite;
+
+    // Galerie persistante : onglet Séance | Historique + favoris localStorage + ouverture dans la scène
+    const histPng = KS.png.writeText(window.calls[0].init, 'parameters', 'from disk history\nSteps: 20, Sampler: Euler, Seed: 999, Size: 128x64');
+    window.mockHistory = [
+      { path: 'C:/KaneOS/output/studio/txt2img/2026-12-23/hist-alpha.png', name: 'hist-alpha.png', folder: 'txt2img', mtime: Date.now(), size: histPng.length, data: histPng, url: URL.createObjectURL(new Blob([histPng], { type: 'image/png' })) },
+      { path: 'C:/KaneOS/output/studio/txt2img/2026-12-23/hist-beta.png', name: 'hist-beta.png', folder: 'txt2img', mtime: Date.now() - 1000, size: histPng.length, data: histPng, url: URL.createObjectURL(new Blob([histPng], { type: 'image/png' })) },
+    ];
+    await KS.cmd.openStudioTab('txt2img');
+    const histTab = [...document.querySelectorAll('.fx-film-tabs button')].find(b => b.textContent === 'Historique');
+    assert(!!histTab, 'Onglet Historique disque présent dans la colonne Séance');
+    histTab.click();
+    await wait(() => document.querySelectorAll('.fx-film .fx-hitem').length === 2);
+    document.querySelector('.fx-film .fx-hitem .fx-hstar').click();
+    await wait(() => document.querySelector('.fx-film .fx-hitem .fx-hstar').classList.contains('on'));
+    document.querySelector('.fx-film .fx-film-fav').click();
+    assert(document.querySelectorAll('.fx-film .fx-hitem').length === 1, 'Le filtre favoris ne garde que les images étoilées');
+    document.querySelector('.fx-film .fx-hitem img').click();
+    await wait(() => (document.querySelector('.fx-outinfo')?.textContent || '').includes('from disk history'));
+    assert(document.querySelector('.fx-outinfo').textContent.includes('from disk history'), 'Cliquer une image de l’historique disque l’ouvre dans la scène avec ses paramètres PNG');
+    [...document.querySelectorAll('.fx-film-tabs button')].find(b => b.textContent === 'Séance').click();
+    window.mockHistory = null;
+
+    // Unification Studio 3 sur Agrandir et Paramètres PNG
+    await KS.cmd.openStudioTab('extras');
+    assert(!!document.querySelector('.fx-v3-split'), 'Agrandir utilise la mise en page unifiée Studio 3');
+    await KS.cmd.openStudioTab('pnginfo');
+    assert(!!document.querySelector('.fx-v3-split'), 'Paramètres PNG utilise la mise en page unifiée Studio 3');
+    await KS.cmd.openStudioTab('txt2img');
   }
   return results;
 }

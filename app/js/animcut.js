@@ -76,7 +76,7 @@
     }
     doc.path = w.path; doc.format = 'psd'; doc.dirty = false;
     KS.ws.go(null); KS.addDoc(doc);
-    KS.toast('Calques ouverts dans Retouche : corrigez les masques si besoin, enregistrez (Ctrl+S), puis « Recharger » dans Animation Wallpaper Engine.', 'ok', 8000);
+    KS.toast('Calques ouverts dans Retouche : corrigez les masques si besoin, enregistrez (Ctrl+S), puis « Recharger » dans KaneMotion.', 'ok', 8000);
     return { calques: count };
   };
 })();

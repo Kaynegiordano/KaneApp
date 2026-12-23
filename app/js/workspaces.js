@@ -6,8 +6,8 @@
   const WS = {
     lora: { label: 'Lora Studio', engine: 'LoRA & Merge', icon: 'layers', svc: false,
       help: 'Entraînez vos LoRA ANIMA et fusionnez vos modèles directement dans KaneApp.' },
-    wallpaper: { label: 'Animation Live2D', engine: 'Live2D Studio', icon: 'sparkles', svc: true,
-      help: 'Studio temps réel Live2D (flux cheveux/eau, visage 3D, normales) + double export Scène WE & Puppet Warp.' },
+    wallpaper: { label: 'KaneMotion', engine: 'KaneMotion', icon: 'sparkles', svc: true,
+      help: 'Studio d’animation temps réel 60 i/s (Live2D & Puppet) avec export Wallpaper Engine, Vidéo et PSD.' },
     comfyui: { label: 'Vidéo IA', engine: 'ComfyUI', icon: 'grid', svc: true,
       help: 'Préparez un workflow avec une image du projet, puis personnalisez son graphe dans ComfyUI.' },
     kanedlss: { label: 'Kane DLSS', engine: 'FL2VA · NVlabs · RIFE', icon: 'upscale', svc: false,
@@ -230,7 +230,7 @@
       }
       if (m.kv === 'suite-native-request' && id === 'wallpaper' && m.op === 'animation-import') {
         let result;
-        try { const opened = await KS.suite.run('Ouverture de l’image dans Animation Wallpaper Engine', () => KS.suite.importAnimation({ name:m.name, data:m.data })); result = { ok:true, opened }; }
+        try { const opened = await KS.suite.run('Ouverture de l’image dans KaneMotion', () => KS.suite.importAnimation({ name:m.name, data:m.data })); result = { ok:true, opened }; }
         catch (err) { result = { ok:false, error:err.message }; }
         if (E.frame?.contentWindow === e.source) e.source.postMessage({ kv:'suite-native-response', id:m.id, ...result }, e.origin);
         return;
@@ -241,7 +241,7 @@
           const found = await N.animationDocument(String(m.dossier || ''));
           if (!found.ok) throw new Error(found.error);
           go(null); await KS.io.openPath(found.path); result = { ok: true };
-          KS.toast('Document en calques ouvert : enregistrez (Ctrl+S), puis « Recharger » dans Animation Wallpaper Engine.', 'ok', 5000);
+          KS.toast('Document en calques ouvert : enregistrez (Ctrl+S), puis « Recharger » dans KaneMotion.', 'ok', 5000);
         } catch (err) { result = { ok: false, error: err.message }; }
         if (E.frame?.contentWindow === e.source) e.source.postMessage({ kv: 'suite-native-response', id: m.id, ...result }, e.origin);
         return;
@@ -253,11 +253,15 @@
         if (E.frame?.contentWindow === e.source) e.source.postMessage({ kv: 'suite-native-response', id: m.id, ...result }, e.origin);
         return;
       }
-      if (m.kv === 'suite-native-request' && id === 'wallpaper' && m.op === 'animation-gpu-release') {
+      if (m.kv === 'suite-native-request' && id === 'wallpaper' && (m.op === 'animation-gpu-acquire' || m.op === 'animation-gpu-release')) {
         let result;
-        if (KS.studioApi.isBusy()) result = { ok: false, error: 'Le Studio génère encore une image. Attendez sa fin avant Animation Live2D.' };
+        if (KS.studioApi.isBusy()) result = { ok: false, error: 'Le Studio génère encore une image. Attendez sa fin avant KaneMotion.' };
         else {
-          try { result = await N.animationGpuRelease(); } catch (err) { result = { ok: false, error: err.message }; }
+          try {
+            result = m.op === 'animation-gpu-acquire' && N.animationGpuAcquire
+              ? await N.animationGpuAcquire(String(m.route || ''))
+              : await N.animationGpuRelease();
+          } catch (err) { result = { ok: false, error: err.message }; }
         }
         if (!result.ok) KS.toast(result.error, 'err', 6000);
         E.frame?.contentWindow.postMessage({ kv: 'suite-native-response', id: m.id, ...result }, expected);
@@ -265,7 +269,7 @@
       }
       if (m.kv === 'suite-native-request' && id === 'wallpaper' && m.op === 'animation-run') {
         let result;
-        if (KS.studioApi.isBusy()) result = { ok: false, error: 'Le Studio génère encore une image. Attendez sa fin avant Animation Wallpaper Engine.' };
+        if (KS.studioApi.isBusy()) result = { ok: false, error: 'Le Studio génère encore une image. Attendez sa fin avant KaneMotion.' };
         else {
           gpuState({ busy: true });
           try { result = await N.animationRun(m.dossier, m.operation, m.body); } catch (err) { result = { ok: false, error: err.message }; }
@@ -305,7 +309,7 @@
     // Un échec d'enregistrement d'Animation ne doit jamais empêcher de quitter : on demande (1.34.1)
     if (WX.el.wallpaper?.ready) {
       try { await WX.request('wallpaper', 'flush'); } catch (e) {
-        const quit = await KS.confirm(e.message + '. Quitter quand même ? Les dernières modifications des zones seront perdues.', { title: 'Animation Wallpaper Engine', ok: 'Quitter sans enregistrer', danger: true });
+        const quit = await KS.confirm(e.message + '. Quitter quand même ? Les dernières modifications des zones seront perdues.', { title: 'KaneMotion', ok: 'Quitter sans enregistrer', danger: true });
         if (!quit) return false;
       }
     }

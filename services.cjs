@@ -1,6 +1,6 @@
-// Espaces « ComfyUI » et « Wallpaper » : Kanevas démarre leurs serveurs locaux (ou reprend ceux que Kane OS a déjà
+// Espaces « ComfyUI » et « KaneMotion » : KaneApp démarre leurs serveurs locaux (ou reprend ceux que Kane OS a déjà
 // lancés), les arrête en quittant, et fait le lien avec l'Édition (envoi d'images, sorties à importer).
-// Wallpaper Engine Animator rebouche ses fonds avec le moteur Forge de Kanevas : il le joint par WEA_FORGE_URL, et
+// KaneMotion rebouche ses fonds avec le moteur Forge de KaneApp : il le joint par WEA_FORGE_URL, et
 // demande son démarrage à un petit relais local qui parle comme le lanceur Kane OS (WEA_LANCEUR_URL).
 const { ipcMain, shell, app } = require('electron');
 const path = require('path');
@@ -12,8 +12,39 @@ const RELAY_PORT = 8601;
 
 module.exports = function services({ getWin, root, engine, managed = () => ({ active: false }), environment = () => process.env }) {
   const outputs = require('./output-paths.cjs')(root);
-  const directory = (id, legacy) => { const value = managed(); return value.active ? value.components[id].directory : legacy; };
-  const runtime = path.join(__dirname.replace(/app\.asar(?=[\\/]|$)/, 'app.asar.unpacked'), 'animation-runtime.py');
+  const directory = (id, legacy) => { const value = managed(); return value.active ? value.components[id]?.directory || legacy : legacy; };
+  const kaneMotionEntry = d => path.join(d, 'studio', 'server.py');
+  const kaneMotionPython = d => {
+    for (const rel of [path.join('python', 'python.exe'), path.join('venv', 'Scripts', 'python.exe')]) {
+      const p = path.join(d, rel);
+      if (fs.existsSync(p)) return p;
+    }
+    return path.join(d, 'python', 'python.exe');
+  };
+  const kaneMotionValid = d => !!d && fs.existsSync(kaneMotionEntry(d)) && fs.existsSync(kaneMotionPython(d));
+  const resolveKaneMotionDir = () => {
+    const value = managed();
+    const candidates = [];
+    if (value.active) {
+      if (value.components?.kanemotion?.directory) candidates.push(value.components.kanemotion.directory);
+      if (value.components?.wallpaper?.directory) candidates.push(value.components.wallpaper.directory);
+    }
+    if (root()) candidates.push(path.join(root(), 'KaneMotion'));
+    candidates.push('C:\\KaneOS\\KaneMotion');
+    if (process.env.LOCALAPPDATA) candidates.push(path.join(process.env.LOCALAPPDATA, 'Programs', 'KaneMotion'));
+    const unique = [...new Set(candidates.filter(Boolean))];
+    return unique.find(kaneMotionValid) || unique.find(d => fs.existsSync(kaneMotionEntry(d))) || unique[0];
+  };
+  const resolveFfmpeg = () => {
+    const fromEnv = environment('wallpaper').IMAGEIO_FFMPEG_EXE || process.env.IMAGEIO_FFMPEG_EXE;
+    if (fromEnv && fs.existsSync(fromEnv)) return fromEnv;
+    const candidates = [
+      path.join(__dirname, 'kaneclip', 'bin', 'ffmpeg.exe'),
+      process.resourcesPath ? path.join(process.resourcesPath, 'bin', 'ffmpeg.exe') : '',
+      process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Programs', 'KaneClip', 'resources', 'bin', 'ffmpeg.exe') : '',
+    ];
+    return candidates.find(p => p && fs.existsSync(p)) || '';
+  };
   const SV = {
     comfyui: {
       name: 'ComfyUI', port: 8188, ping: '/system_stats',
@@ -22,15 +53,22 @@ module.exports = function services({ getWin, root, engine, managed = () => ({ ac
       cmd: d => [path.join(d, 'venv', 'Scripts', 'python.exe'), ['-u', path.join(d, 'main.py'), '--port', '8188', '--listen', '127.0.0.1', '--disable-auto-launch', '--enable-manager', '--output-directory', outputs.directory('comfyui')]],
     },
     wallpaper: {
-      name: 'Animation Live2D Studio', port: 8780, ping: '/api/projets',
-      dir: () => directory('wallpaper', path.join(root(), 'wallpaper-engine-animator')),
-      entry: d => {
-        const live = path.join(d, 'outils', 'live2d', 'server.py');
-        return fs.existsSync(live) ? live : path.join(d, 'outils', 'peintre.py');
+      name: 'KaneMotion', port: 8780, ping: '/api/project',
+      dir: resolveKaneMotionDir,
+      entry: kaneMotionEntry,
+      check: kaneMotionValid,
+      cmd: d => [kaneMotionPython(d), ['-u', kaneMotionEntry(d), '--port', '8780', '--sans-navigateur']],
+      env: async () => {
+        const projects = await weaProjects();
+        const ffmpeg = resolveFfmpeg();
+        return {
+          KANEMOTION_PROJECTS: projects,
+          WEA_PROJETS: projects,
+          WEA_FORGE_URL: await engine.forgeUrl(),
+          WEA_LANCEUR_URL: 'http://127.0.0.1:' + RELAY_PORT,
+          ...(ffmpeg ? { IMAGEIO_FFMPEG_EXE: ffmpeg } : {}),
+        };
       },
-      check: d => (fs.existsSync(path.join(d, 'outils', 'live2d', 'server.py')) || fs.existsSync(path.join(d, 'outils', 'peintre.py'))) && fs.existsSync(path.join(d, 'venv', 'Scripts', 'python.exe')),
-      cmd: d => [path.join(d, 'venv', 'Scripts', 'python.exe'), ['-u', runtime, '--server', SV.wallpaper.entry(d), '--port', '8780', '--sans-navigateur']],
-      env: async () => ({ WEA_FORGE_URL: await engine.forgeUrl(), WEA_LANCEUR_URL: 'http://127.0.0.1:' + RELAY_PORT, WEA_PROJETS: await weaProjects() }),
     },
   };
   // ComfyUI refuse les requêtes « cross-site » (protection CSRF) : vue de Kanevas, sa page dans le cadre en est une.
@@ -45,7 +83,17 @@ module.exports = function services({ getWin, root, engine, managed = () => ({ ac
   const status = id => ({ id, name: SV[id].name, url: `http://127.0.0.1:${SV[id].port}/`, state: st[id].state, ours: st[id].ours, error: st[id].error, found: SV[id].check(SV[id].dir()), dir: SV[id].dir(), forge: st[id].forge });
   const emit = id => { const w = getWin(); if (w && !w.isDestroyed()) w.webContents.send('svc', status(id)); };
   const ping = (id, ms = 1500) => new Promise(res => {
-    const r = http.get({ host: '127.0.0.1', port: SV[id].port, path: SV[id].ping, timeout: ms }, x => { x.resume(); res(x.statusCode < 500); });
+    const r = http.get({ host: '127.0.0.1', port: SV[id].port, path: SV[id].ping, timeout: ms }, x => {
+      if (id !== 'wallpaper') { x.resume(); return res(x.statusCode < 500); }
+      let body = '';
+      x.setEncoding('utf8');
+      x.on('data', c => { if (body.length < 65536) body += c; });
+      x.on('end', () => {
+        if (x.statusCode >= 500) return res(false);
+        try { const j = JSON.parse(body); res(j && j.appName === 'KaneMotion'); }
+        catch { res(false); }
+      });
+    });
     r.on('error', () => res(false)); r.on('timeout', () => { r.destroy(); res(false); });
   });
   const pidOnPort = port => {
@@ -57,10 +105,12 @@ module.exports = function services({ getWin, root, engine, managed = () => ({ ac
   };
   const log = (id, line) => { const L = st[id].log; L.push(line); if (L.length > 600) L.splice(0, L.length - 600); };
   const adoptable = id => {
+    // Pour KaneMotion, ping() a déjà validé /api/project (appName === "KaneMotion") : on adopte l'instance active.
+    if (id === 'wallpaper') return true;
     if (!managed().active) return true;
     const d = SV[id].dir();
     const py = path.join(d, 'venv/Scripts/python.exe');
-    const scripts = id === 'comfyui' ? [path.join(d, 'main.py')] : [path.join(d, 'outils/live2d/server.py'), path.join(d, 'outils/peintre.py')];
+    const scripts = [path.join(d, 'main.py')];
     try { return scripts.some(script => !!require('./local-process.cjs').identify({ port: SV[id].port, script, python: py })); } catch { return false; }
   };
 
@@ -194,7 +244,11 @@ module.exports = function services({ getWin, root, engine, managed = () => ({ ac
     const S = st[id];
     if (!S.ours && explicit) {
       const dir = SV[id].dir();
-      require('./local-process.cjs').stop({ port: SV[id].port, script: path.join(dir, id === 'comfyui' ? 'main.py' : 'outils/peintre.py'), python: path.join(dir, 'venv/Scripts/python.exe') });
+      require('./local-process.cjs').stop({
+        port: SV[id].port,
+        script: id === 'comfyui' ? path.join(dir, 'main.py') : kaneMotionEntry(dir),
+        python: id === 'comfyui' ? path.join(dir, 'venv/Scripts/python.exe') : kaneMotionPython(dir),
+      });
     }
     const pid = S.pid || (S.ours ? pidOnPort(SV[id].port) : null);
     if (S.ours && pid) { try { execFileSync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }); } catch { /* déjà arrêté */ } }
@@ -242,12 +296,12 @@ module.exports = function services({ getWin, root, engine, managed = () => ({ ac
     r.on('error', rej); r.on('timeout', () => { r.destroy(); rej(new Error('Pas de réponse')); });
     r.end(data);
   });
-  const animationStatus = async dossier => {
-    const response = await fetch('http://127.0.0.1:8780/p/' + encodeURIComponent(dossier) + '/etat', { signal: AbortSignal.timeout(5000) });
-    if (!response.ok) throw new Error('Animation HTTP ' + response.status);
+  const animationStatus = async () => {
+    const response = await fetch('http://127.0.0.1:8780/api/status', { signal: AbortSignal.timeout(5000) });
+    if (!response.ok) throw new Error('KaneMotion HTTP ' + response.status);
     const value = await response.json();
-    if (!['en cours', 'fini', 'erreur', 'libre'].includes(value.etat)) throw new Error('État Animation invalide');
-    return value;
+    const running = !!value.running;
+    return { running, step: value.step || '', dossier: value.dossier || '', etat: running ? 'en cours' : 'libre' };
   };
   const gpu = require('./animation-gpu.cjs')({
     release: () => engine.release(), status: animationStatus,
@@ -255,6 +309,13 @@ module.exports = function services({ getWin, root, engine, managed = () => ({ ac
   });
   const mainOnly = event => { const w = getWin(); if (!w || event.sender !== w.webContents || event.senderFrame !== w.webContents.mainFrame) throw new Error('Commande réservée à KaneApp'); };
   ipcMain.handle('animation-gpu-state', event => { mainOnly(event); return gpu.state(); });
+  ipcMain.handle('animation-gpu-acquire', async (event, route) => {
+    mainOnly(event);
+    try {
+      const state = await gpu.acquire(String(route || 'kanemotion'));
+      return { ok: true, state };
+    } catch (e) { return { ok: false, error: e.message }; }
+  });
   ipcMain.handle('animation-gpu-release', async event => {
     mainOnly(event);
     try {
@@ -265,10 +326,10 @@ module.exports = function services({ getWin, root, engine, managed = () => ({ ac
   ipcMain.handle('animation-run', async (event, dossier, operation, body) => {
     mainOnly(event);
     try {
-      if (typeof dossier !== 'string' || !dossier || dossier.length > 240 || /[\\/\x00]/.test(dossier) || ['.', '..'].includes(dossier)) throw new Error('Projet Animation invalide');
-      if (!['super', 'animer', 'video', 'sam', 'ia', 'decouper'].includes(operation)) throw new Error('Opération Animation inconnue');
-      if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('Paramètres Animation invalides');
-      if ((await animationStatus(dossier)).etat === 'en cours') throw new Error('Une tâche Animation Wallpaper Engine est déjà en cours.');
+      if (typeof dossier !== 'string' || !dossier || dossier.length > 240 || /[\\/\x00]/.test(dossier) || ['.', '..'].includes(dossier)) throw new Error('Projet KaneMotion invalide');
+      if (!['super', 'animer', 'video', 'sam', 'ia', 'decouper'].includes(operation)) throw new Error('Opération KaneMotion inconnue');
+      if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('Paramètres KaneMotion invalides');
+      if ((await animationStatus(dossier)).running) throw new Error('Une tâche KaneMotion est déjà en cours.');
       const value = await gpu.run(dossier, () => post(8780, '/p/' + encodeURIComponent(dossier) + '/' + operation, body, {}, operation === 'sam' ? 600000 : 120000), { synchronous: operation === 'sam' });
       return { ok: true, value };
     } catch (e) { return { ok: false, error: e.message }; }
@@ -342,7 +403,8 @@ module.exports = function services({ getWin, root, engine, managed = () => ({ ac
   const weaProjects = () => animationProjects ||= (async () => {
     const dest = outputs.directory('animation'), runtime = SV.wallpaper.dir();
     let config = {}; try { config = JSON.parse(await fs.promises.readFile(path.join(runtime, 'config.json'), 'utf8')); } catch { /* sans config */ }
-    for (const source of new Set([runtime, config.projets, environment('wallpaper').WEA_PROJETS].filter(Boolean))) {
+    const legacyDir = root() ? path.join(root(), 'wallpaper-engine-animator') : '';
+    for (const source of new Set([runtime, legacyDir, config.projets, environment('wallpaper').KANEMOTION_PROJECTS, environment('wallpaper').WEA_PROJETS].filter(Boolean))) {
       if (path.resolve(source).toLowerCase() === path.resolve(dest).toLowerCase()) continue;
       for (const item of await fs.promises.readdir(source, {withFileTypes:true}).catch(() => [])) {
         const from = path.join(source, item.name), target = path.join(dest, item.name);
@@ -359,12 +421,9 @@ module.exports = function services({ getWin, root, engine, managed = () => ({ ac
       if (typeof dossier !== 'string' || !dossier || /[\\/]/.test(dossier) || dossier === '.' || dossier === '..') throw new Error('Projet Animation invalide');
       const base = path.resolve(await weaProjects()), dir = path.resolve(base, dossier);
       if (!dir.startsWith(base + path.sep)) throw new Error('Projet Animation invalide');
-      const state = await new Promise((resolve, reject) => {
-        http.get(`http://127.0.0.1:8780/p/${encodeURIComponent(dossier)}/etat`, { timeout: 4000 }, r => {
-          let text = ''; r.on('data', b => text += b); r.on('end', () => { try { resolve(JSON.parse(text)); } catch { reject(new Error('État Animation illisible')); } });
-        }).on('error', reject).on('timeout', function () { this.destroy(new Error('Animation Wallpaper Engine ne répond pas')); });
-      });
-      if (state.etat === 'en cours') throw new Error('Attendez la fin de l’animation ou de l’export');
+      const state = await animationStatus().catch(() => null);
+      if (!state) throw new Error('KaneMotion ne répond pas');
+      if (state.running) throw new Error('Attendez la fin de l’animation ou de l’export');
       const { nativeImage } = require('electron');
       let image = nativeImage.createFromBuffer(Buffer.from(data));
       if (image.isEmpty()) throw new Error('Image illisible');
@@ -393,7 +452,7 @@ module.exports = function services({ getWin, root, engine, managed = () => ({ ac
   ipcMain.handle('svc-outputs', async (_e, id, limit = 60) => {
     const out = [];
     if (id === 'comfyui') await walk(path.join(root(), 'output', 'comfyui'), 3, out);
-    else if (id === 'wallpaper') await walk(await weaProjects(), 3, out, p => /[\\/]a poster video[\\/]/i.test(p) && /\.(mp4|webm|mov|gif)$/i.test(p));
+    else if (id === 'wallpaper') await walk(await weaProjects(), 3, out, p => /[\\/](?:a poster video|_exports)[\\/]/i.test(p) && /\.(mp4|webm|mov|gif)$/i.test(p));
     out.sort((a, b) => b.mtime - a.mtime);
     return out.slice(0, limit);
   });

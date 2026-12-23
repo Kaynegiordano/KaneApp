@@ -1,8 +1,8 @@
 {
   "name": "kaneapp",
   "productName": "KaneApp",
-  "version": "1.57.9",
-  "description": "KaneApp — éditeur d'images, Studio IA, Lora Studio, Animation Live2D, Vidéo IA, Kane DLSS et Montage",
+  "version": "1.58.0",
+  "description": "KaneApp — éditeur d'images, Studio IA, Lora Studio, KaneMotion, Vidéo IA, Kane DLSS et Montage",
   "main": "main.js",
   "private": true,
   "scripts": {
@@ -52,9 +52,6 @@
       "runtime-migration-host.cjs",
       "runtime-migrate.py",
       "animation-gpu.cjs",
-      "animation-runtime.py",
-      "animation_web.py",
-      "animation-web/**/*",
       "suite-store.cjs",
       "suite-host.cjs",
       "suite-bridges.cjs",
@@ -78,9 +75,6 @@
     ],
     "asarUnpack": [
       "node_modules/onnxruntime-node/**",
-      "animation-runtime.py",
-      "animation_web.py",
-      "animation-web/**/*",
       "runtime-migrate.py",
       "kaneclip/ai-render-video.py",
       "lorastudio/lora_bridge.py",

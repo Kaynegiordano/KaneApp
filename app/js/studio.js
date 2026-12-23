@@ -29,7 +29,7 @@
   });
   const DEF = {
     v: 1, tab: 'txt2img', i2iMode: 'img2img', scale: 'anima', translate: false, translateOptIn: 1, saveImages: true, livePreview: true, previewMode: 'net', seeded: false, presetName: '', promptHistory: [],
-    negOpen: false, infoOpen: false, drawer: null, loupe: true,
+    negOpen: false, infoOpen: false, drawer: null, loupe: true, filmMode: 'session',
     lora: { q: '', sort: 'new' },
     painter: { size: 40, color: '#ff7a30', erase: false },
     editor: { target: 'selection', prompt: '', strength: 0.5, variants: 1, fillVersion: 1 },
@@ -299,12 +299,17 @@
   }
 
   /* ---------------------------------------------------------------- rendu de la page */
+  let observers = [];
+  const trackRO = ro => { observers.push(ro); return ro; };
+  const clearObservers = () => { for (const ro of observers) try { ro.disconnect(); } catch { /* rien */ } observers = []; };
   function render() {
     if (!SD.on || !root) return;
+    clearObservers();
+    for (const c of Object.values(CTX)) if (c.find && c.find.destroy) c.find.destroy();
     CTX.i2i.finishStroke && CTX.i2i.finishStroke();
     CTX.i2i.finishStroke = null; CTX.i2i.paintDraw = null;
     renderRail(); renderTop();
-    for (const c of Object.values(CTX)) { c.left = null; c.genbox = null; c.promptTa = null; c.modes = null; }
+    for (const c of Object.values(CTX)) { c.left = null; c.genbox = null; c.promptTa = null; c.modes = null; c.qbar = null; }
     els.out = null; els.i2iOut = null; els.exGen = null; els.exOut = null;
     let content;
     switch (FX.tab) {
@@ -315,7 +320,7 @@
       default: FX.tab = 'txt2img'; content = t2iTab();
     }
     els.body.replaceChildren(content);
-    els.body.classList.toggle('fx-fit', FX.tab === 'txt2img' || FX.tab === 'img2img');
+    els.body.classList.toggle('fx-fit', ['txt2img', 'img2img', 'extras', 'pnginfo'].includes(FX.tab));
   }
   function t2iTab() {
     const c = CTX.t2i;
@@ -328,7 +333,7 @@
   function dock(composer) {
     const d = h('div.fx-dock', composer);
     const sync = () => { if (!composer.querySelector('textarea:focus') && composer.offsetHeight) d.style.height = (composer.offsetHeight + 26) + 'px'; };
-    new ResizeObserver(() => requestAnimationFrame(sync)).observe(composer);
+    trackRO(new ResizeObserver(() => requestAnimationFrame(sync))).observe(composer);
     composer.addEventListener('focusout', () => setTimeout(sync, 0));
     return d;
   }
@@ -515,8 +520,10 @@
     Q.ta.addEventListener('input', () => { const n = (st.negative_prompt.match(/[^\s,]+/g) || []).length; if (n !== words) { words = n; renderPills(c); } });
     c.pills = h('div.fx-pills');
     renderPills(c);
+    c.qbar = h('div.fx-qbar', { hidden: true });
+    renderQueueBar(c);
     const foot = h('div.fx-cfoot', c.pills, studioTools);
-    return h('div.fx-toprow.fx-composer', h('div.fx-prompts', c.find.bar, P.box, neg, c.trNote, foot), h('div.fx-genside', c.genbox));
+    return h('div.fx-toprow.fx-composer', h('div.fx-prompts', c.find.bar, P.box, neg, c.trNote, c.qbar, foot), h('div.fx-genside', c.genbox));
   }
   /* ---------------------------------------------------------------- pastilles et petites fenêtres au-dessus de l'invite */
   let POP = null;
@@ -662,7 +669,7 @@
     for (const c of [CTX.t2i, CTX.i2i, EDIT]) {
       const g = c.genbox; if (!g) continue;
       if (KS.animationBusy && !BUSY && !PREPARING) {
-        g.replaceChildren(h('button.fx-generate', { text: 'Moteur utilisé par Animation Wallpaper Engine', disabled: true })); continue;
+        g.replaceChildren(h('button.fx-generate', { text: 'Moteur utilisé par KaneMotion', disabled: true })); continue;
       }
       if (LOOP && c !== EDIT) {
         // Génération en série : Interrompre arrête tout de suite, l'autre bouton laisse finir l'image en cours
@@ -676,7 +683,9 @@
         const stopping = BUSY ? BUSY.stopping : PREPARING ? PREPARING.canceled : false;
         const i = h('button.fx-interrupt', { text: detailing ? 'Kane Detailer…' : stopping ? 'Interruption…' : 'Interrompre', title: 'Interrompre (Ctrl+Entrée ou Échap)', disabled: stopping || detailing }); i.addEventListener('click', interrupt);
         const s = h('button.fx-skip', { text: 'Passer l’image', title: 'Passer à l\'image suivante du lot (Alt+Entrée)' }); s.addEventListener('click', skip);
-        g.replaceChildren(...(BUSY ? [i, s] : [i]));
+        const q = c !== EDIT ? h('button.fx-queue-add', { type: 'button', text: QUEUE.length ? `+ File (${QUEUE.length})` : '+ File', title: 'Ajouter cette génération à la file d’attente (exécutée à la suite)' }) : null;
+        if (q) q.addEventListener('click', () => enqueueGen(c.k));
+        g.replaceChildren(...(BUSY ? [i, s, q] : [i, q]).filter(Boolean));
       } else {
         const d = D(), unavailable = c === EDIT && (!d || !FX.editor.prompt.trim() || (FX.editor.target === 'selection' && !d.selection.bounds));
         const b = h('button.fx-generate', { title: 'Générer (Ctrl+Entrée)', disabled: unavailable });
@@ -686,10 +695,20 @@
         if (c !== EDIT) {
           b.title = 'Générer (Ctrl+Entrée) · clic droit : génération en série ou infinie';
           b.addEventListener('contextmenu', e => { e.preventDefault(); e.stopPropagation(); loopMenu(c.k, e.clientX, e.clientY); });
+          const split = h('button.fx-gensplit-btn', { type: 'button', title: 'Génération en série ou infinie', 'aria-label': 'Génération en série ou infinie' },
+            h('span', { text: 'Série' }), h('span', { html: KS.icon('chevron-down') }));
+          split.addEventListener('click', e => {
+            e.stopPropagation();
+            const r = split.getBoundingClientRect();
+            loopMenu(c.k, Math.max(8, r.left - 80), Math.max(8, r.top - 220));
+          });
+          g.replaceChildren(h('div.fx-gensplit', b, split));
+        } else {
+          g.replaceChildren(b);
         }
-        g.replaceChildren(b);
       }
     }
+    renderQueueBars();
   }
 
   /* ---------------------------------------------------------------- colonne des réglages */
@@ -1109,7 +1128,8 @@
         b.addEventListener('click', () => { L.q = f; q.value = f; save(); fill(); }); return b;
       }));
     };
-    q.addEventListener('input', () => { L.q = q.value; save(); fill(); });
+    const debouncedFill = U.debounce(fill, 120);
+    q.addEventListener('input', () => { L.q = q.value; save(); debouncedFill(); });
     sort.addEventListener('change', () => { L.sort = sort.value; save(); fill(); });
     fill();
     return h('div.fx-panel', h('div.fx-lorabar', q, sort, refresh, openLs), chips, grid,
@@ -1118,10 +1138,15 @@
   // Fiche d'un LoRA : les mêmes champs que « Edit user metadata » de Forge, écrits dans le même <lora>.json
   async function editLora(l) {
     const f = { description: l.description || '', sdVersion: l.sdVersion || 'Unknown', trigger: l.trigger || '', weight: +(l.weight || 1), negative: l.negative || '', notes: l.notes || '' };
-    let preview = null;
+    let preview = null, pvUrl = null;
     const pv = h('div.fx-lpv', l.url ? h('img', { src: l.url, alt: '' }) : h('div.fx-nopv', { text: 'NO PREVIEW' }));
     // l'aperçu garde l'invite et les réglages de l'image (bloc « parameters »), comme « Replace preview » de Forge
-    const setPv = async (c, bytes) => { preview = bytes || await pngBytes(c); pv.replaceChildren(h('img', { src: c.toDataURL('image/png'), alt: '' })); };
+    const setPv = async (c, bytes) => {
+      preview = bytes || await pngBytes(c);
+      if (pvUrl) URL.revokeObjectURL(pvUrl);
+      pvUrl = URL.createObjectURL(new Blob([preview], { type: 'image/png' }));
+      pv.replaceChildren(h('img', { src: pvUrl, alt: '' }));
+    };
     const it = selItem('t2i');
     const pvBtns = h('div.fx-outbtns',
       tbtn('Image sélectionnée dans Créer', async () => it ? setPv(it.canvas, await itemPng(it)) : KS.toast('Aucune image générée', 'info'), '', 'Comme « Replace preview » de Forge'),
@@ -1140,6 +1165,7 @@
       text('Negative prompt', f, 'negative', { rows: 2, tip: 'Ajouté à l\'invite négative avec le LoRA' }),
       text('Notes', f, 'notes', { rows: 3 }));
     const ok = await new Promise(res => KS.modal({ title: 'Fiche du LoRA', width: 640, body, onClose: res, buttons: [{ label: 'Annuler', value: null }, { label: 'Save', primary: true, value: 'ok' }] }));
+    if (pvUrl) { URL.revokeObjectURL(pvUrl); pvUrl = null; }
     if (ok !== 'ok') return;
     const r = await N.loraMetaWrite(l.name, f, preview);
     if (!r.ok) return KS.toast('Fiche non enregistrée : ' + r.error, 'err', 6000);
@@ -1511,7 +1537,7 @@
   async function detailItem(key, it) {
     if (!it) return;
     if (!N || !N.forgeKaneDetail || !(cat && cat.kdInfo)) return KS.toast('Kane Detailer n’est pas dans ce moteur : mettez Kane OS à jour puis redémarrez le moteur du Studio.', 'err', 5000);
-    if (KS.animationBusy) return KS.toast('Le moteur IA est réservé à Animation Wallpaper Engine. Attendez la fin de sa tâche.', 'info', 4000);
+    if (KS.animationBusy) return KS.toast('Le moteur IA est réservé à KaneMotion. Attendez la fin de sa tâche.', 'info', 4000);
     if (BUSY || PREPARING || detailing) return KS.toast('Attendez la fin de la génération en cours.', 'info', 2500);
     detailing = true; renderGenButtons();
     try {
@@ -1525,7 +1551,7 @@
       await kdResult(key, it, r, info);
       KS.toast(r.info, 'ok', 4000);
     } catch (e) { KS.toast('Kane Detailer : ' + e.message, 'err', 6000); }
-    finally { detailing = false; renderGenButtons(); }
+    finally { detailing = false; renderGenButtons(); if (QUEUE.length && !BUSY && !PREPARING && !LOOP) setTimeout(drainQueue, 0); }
   }
   // « Voir les zones » : ce que Kane Detailer repeindrait (parties cochées), sans rien générer
   async function detectItem(key, it) {
@@ -1600,7 +1626,9 @@
   const KD_RESULT = { repeinte: 'repeinte', 'gardée': 'gardée telle quelle (aucun essai meilleur)', 'réparée': 'réparée (essai repeint fort)', 'échec': 'non repeinte (échec du moteur)' };
   // Compte rendu : l'image des zones, puis une ligne par zone (résultat, force, essai choisi, temps, étiquettes vues)
   function kdZonesModal(key, it, canvas) {
-    const img = h('img.kd-zimg', { alt: '' }); img.src = canvas.toDataURL('image/jpeg', 0.9);
+    const img = h('img.kd-zimg', { alt: '' });
+    let zUrl = null;
+    U.blobFromCanvas(canvas, 'image/jpeg', 0.9).then(b => { if (!b) return; zUrl = URL.createObjectURL(b); img.src = zUrl; });
     img.addEventListener('click', () => KS.preview.open(canvas, canvas.width, canvas.height, { title: 'Zones repeintes par Kane Detailer' }));
     const handsLine = h('div.kd-hands');
     const rows = it.kdReport.map(z => {
@@ -1615,7 +1643,8 @@
     });
     const modal = KS.modal({ title: 'Zones repeintes par Kane Detailer', width: 980, body: h('div.kd-zones', img, h('div.kd-zlist', ...rows, handsLine)),
       left: [tbtn('Peindre une zone…', () => { modal.close(); kdPaintZone(key, it); }, '', 'Peindre vous-même une zone que les détecteurs ont manquée, puis la faire repeindre')],
-      buttons: [{ label: 'Fermer', value: null }] });
+      buttons: [{ label: 'Fermer', value: null }],
+      onClose: () => { if (zUrl) { URL.revokeObjectURL(zUrl); zUrl = null; } } });
     refreshHands(handsLine);
   }
   async function refreshHands(line, extra = '') {
@@ -1647,7 +1676,7 @@
   // Refaire une zone (cadre du compte rendu) ou une zone peinte (masque) : une nouvelle image, les autres zones intactes
   async function redoZone(key, it, zone, mask = null) {
     if (!(N && N.forgeKaneRedo && cat && cat.kdInfo && cat.kdInfo.redo)) return KS.toast('Ce moteur ne sait pas refaire une zone : mettez à jour le moteur du Studio et redémarrez-le.', 'err', 5000);
-    if (KS.animationBusy) return KS.toast('Le moteur IA est réservé à Animation Wallpaper Engine. Attendez la fin de sa tâche.', 'info', 4000);
+    if (KS.animationBusy) return KS.toast('Le moteur IA est réservé à KaneMotion. Attendez la fin de sa tâche.', 'info', 4000);
     if (BUSY || PREPARING || detailing) return KS.toast('Attendez la fin de la génération en cours.', 'info', 2500);
     detailing = true; renderGenButtons();
     try {
@@ -1660,7 +1689,7 @@
       await kdResult(key, it, r, info);
       KS.toast(r.info, 'ok', 4000);
     } catch (e) { KS.toast('Kane Detailer : ' + e.message, 'err', 6000); }
-    finally { detailing = false; renderGenButtons(); }
+    finally { detailing = false; renderGenButtons(); if (QUEUE.length && !BUSY && !PREPARING && !LOOP) setTimeout(drainQueue, 0); }
   }
   // Peindre une zone : pinceau sur l'image, recette (partie) et force, puis Repeindre
   async function kdPaintZone(key, it) {
@@ -1706,6 +1735,22 @@
     if (!mask) return KS.toast('Masque illisible.', 'err', 3000);
     redoZone(key, it, { part: opt.part, force: +opt.force }, mask);
   }
+  async function animateInKaneMotion(it) {
+    if (!it) return KS.toast('Aucune image à animer.', 'info', 2500);
+    if (!KS.suite || typeof KS.suite.animateFromStudio !== 'function') {
+      return KS.toast('KaneMotion est indisponible dans cette session.', 'info', 4000);
+    }
+    try {
+      let blob = it.blob || null;
+      if (!blob && it.bytes) blob = new Blob([it.bytes], { type: 'image/png' });
+      if (!blob && it.canvas) blob = await U.blobFromCanvas(it.canvas);
+      const name = it.name || docName(it);
+      const prompt = (it.info || '').split('\n')[0].trim();
+      await KS.suite.animateFromStudio({ blob, name, prompt, path: it.path || '' });
+    } catch (e) {
+      KS.toast('KaneMotion : ' + (e.message || e), 'err', 6000);
+    }
+  }
   function outButtons(key, it) {
     const sub = key === 'i2i' ? 'img2img-images' : key === 'ex' ? 'extras-images' : 'txt2img-images';
     const items = OUT[key].items;
@@ -1737,6 +1782,7 @@
         action('Vers Img2Img', () => sendTo('img2img', it), { icon: 'image', tip: 'Envoyer vers Img2Img : transformer cette image' }),
         action('Vers Inpaint', () => sendTo('inpaint', it), { icon: 'mask', tip: 'Envoyer vers Inpaint : retoucher une zone' }),
         action('Détailler', () => detailItem(key, it), { icon: 'sparkles', tip: 'Kane Detailer : repeint de près chaque partie choisie dans le tiroir, couleurs d’origine gardées' }),
+        action('Animer', () => animateInKaneMotion(it), { icon: 'play', tip: 'Animer dans KaneMotion' }),
         it && it.kdZones ? action('Zones repeintes', () => showZones(it, key), { icon: 'eye', tip: 'Ce que Kane Detailer a vraiment repeint sur cette image' }) : null),
       it && it.before ? group('compare', 'Comparer', action(it.from === 'Kane Detailer' ? 'Avant / après' : 'Comparer à l’original', () => compareBefore(it), { icon: 'compare', tip: 'Rideau ou côte à côte, avec l’image de départ' })) : null,
       group('files', 'Fichiers', action('Enregistrer', () => saveItem(it), { icon: 'save', tip: 'Enregistrer cette image…' }), more));
@@ -1795,8 +1841,12 @@
         board.style.gridTemplateColumns = `repeat(${best.cols}, minmax(0, 1fr))`;
         board.style.gridTemplateRows = `repeat(${best.rows}, minmax(0, 1fr))`;
       };
-      fit(); new ResizeObserver(() => requestAnimationFrame(fit)).observe(board);
+      fit();
+      if (box._boardRo) box._boardRo.disconnect();
+      box._boardRo = trackRO(new ResizeObserver(() => requestAnimationFrame(fit)));
+      box._boardRo.observe(board);
     } else if (it) {
+      if (box._boardRo) { box._boardRo.disconnect(); box._boardRo = null; }
       main = h('div.fx-view');
       const im = h('img', { src: it.url, alt: '' });
       KS.preview.mount(main, im, { identity: it, width: it.canvas.width, height: it.canvas.height, clickOpen: true, menu: () => [
@@ -1806,6 +1856,7 @@
         { label: 'Ajouter en calque', icon: 'layers', action: () => addAsLayer(it), disabled: !D() },
         { label: 'Envoyer vers Img2Img', icon: 'image', action: () => sendTo('img2img', it) },
         { label: 'Envoyer vers Inpaint', icon: 'brush', action: () => sendTo('inpaint', it) },
+        { label: 'Animer dans KaneMotion', icon: 'play', action: () => animateInKaneMotion(it) },
         { label: 'Détailler (Kane Detailer)', icon: 'sparkles', action: () => detailItem(key, it) },
         { label: 'Voir les zones (Kane Detailer)', icon: 'grid', action: () => detectItem(key, it) },
         it.kdZones ? { label: 'Zones repeintes (Kane Detailer)', icon: 'eye', action: () => showZones(it, key) } : null,
@@ -1864,26 +1915,108 @@
     host.addEventListener('pointerdown', () => { lens.hidden = true; });
     host.addEventListener('wheel', () => { lens.hidden = true; }, { passive: true });
   }
-  // Séance : toutes les images de la séance, en colonne à droite (← → pour passer de l'une à l'autre)
+  // Séance & Historique disque (output/studio) : colonne à droite (← → pour la séance)
+  const FAV_KEY = 'kanevas.studio.favs';
+  const loadFavs = () => { try { return new Set(JSON.parse(localStorage.getItem(FAV_KEY) || '[]')); } catch { return new Set(); } };
+  let histFavs = loadFavs();
+  const saveFavs = () => { try { localStorage.setItem(FAV_KEY, JSON.stringify([...histFavs])); } catch { /* rien */ } };
+  const toggleFav = p => { if (!p) return; if (histFavs.has(p)) histFavs.delete(p); else histFavs.add(p); saveFavs(); };
+  const getHistoryApi = () => (N && typeof N.studioHistory === 'function' ? N.studioHistory : (window.kane && typeof window.kane.studioHistory === 'function' ? window.kane.studioHistory : null));
+  let histQuery = '', histOnlyFav = false, histItems = [], histLoaded = false, histSeq = 0;
+  async function loadDiskHistory() {
+    const api = getHistoryApi();
+    if (!api) { histItems = []; histLoaded = true; return; }
+    const seq = ++histSeq;
+    try {
+      const r = await api({ limit: 120, query: histQuery.trim() });
+      if (seq !== histSeq) return;
+      histItems = Array.isArray(r) ? r : (r && Array.isArray(r.items) ? r.items : []);
+      histLoaded = true;
+    } catch { if (seq === histSeq) { histItems = []; histLoaded = true; } }
+    if (SD.on && FX.tab === 'txt2img' && FX.filmMode === 'history') renderFilm();
+  }
+  async function openHistoryItem(item) {
+    try {
+      let bytes = null;
+      if (N && N.readFile && item.path) {
+        const rf = await N.readFile(item.path);
+        if (rf && rf.data) bytes = rf.data instanceof Uint8Array ? rf.data : new Uint8Array(rf.data);
+      }
+      if (!bytes && item.url) {
+        const res = await fetch(item.url);
+        bytes = new Uint8Array(await res.arrayBuffer());
+      }
+      if (!bytes) throw new Error('Fichier illisible');
+      const chunks = await KS.png.readText(bytes);
+      const canvas = await fromPng(bytes);
+      const o = OUT.t2i;
+      o.items.unshift({ canvas, bytes, url: URL.createObjectURL(new Blob([bytes], { type: 'image/png' })), info: chunks.parameters || '', name: item.name, path: item.path, kind: item.folder || 'history' });
+      o.sel = 0; o.board = false;
+      trimOut(o, 16);
+      renderOut('t2i');
+    } catch (e) { KS.toast('Ouverture impossible : ' + (e.message || e), 'err', 5000); }
+  }
   function renderFilm() {
     const f = els.film; if (!f) return;
     const o = OUT.t2i, cur = o.items[o.sel];
-    f.hidden = !SD.gallery.length;
-    if (!SD.gallery.length) return f.replaceChildren();
-    fillEl(f, h('div.fx-film-h', { text: 'Séance', title: 'Les images de cette séance · ← → pour passer de l’une à l’autre' }), ...SD.gallery.map(g => {
-      const t = h('img' + (cur && cur.gid === g.id ? '.on' : ''), { src: g.thumb, alt: '', loading: 'lazy', title: (g.info || '').split('\n')[0].slice(0, 160) || 'Image de la séance' });
-      t.addEventListener('click', () => showGallery(g));
-      t.addEventListener('contextmenu', e => {
+    const hasHist = !!getHistoryApi();
+    const mode = hasHist && FX.filmMode === 'history' ? 'history' : 'session';
+    f.classList.toggle('fx-film-hist', mode === 'history');
+    f.hidden = mode === 'session' && !SD.gallery.length && !hasHist;
+    if (f.hidden) return f.replaceChildren();
+    const head = hasHist
+      ? h('div.fx-film-tabs',
+          h('button' + (mode === 'session' ? '.on' : ''), { type: 'button', text: 'Séance', title: 'Images de cette séance · ← →', onclick: () => { FX.filmMode = 'session'; save(); renderFilm(); } }),
+          h('button' + (mode === 'history' ? '.on' : ''), { type: 'button', text: 'Historique', title: 'Images enregistrées dans output\\studio', onclick: () => { FX.filmMode = 'history'; save(); renderFilm(); loadDiskHistory(); } }))
+      : h('div.fx-film-h', { text: 'Séance', title: 'Les images de cette séance · ← → pour passer de l’une à l’autre' });
+    if (mode === 'session') {
+      if (!SD.gallery.length) return fillEl(f, head, h('div.fx-film-empty', { text: 'Aucune image cette séance.' }));
+      fillEl(f, head, ...SD.gallery.map(g => {
+        const t = h('img' + (cur && cur.gid === g.id ? '.on' : ''), { src: g.thumb, alt: '', loading: 'lazy', title: (g.info || '').split('\n')[0].slice(0, 160) || 'Image de la séance' });
+        t.addEventListener('click', () => showGallery(g));
+        t.addEventListener('contextmenu', e => {
+          e.preventDefault(); e.stopPropagation();
+          ui.menu([
+            { label: 'Animer dans KaneMotion', icon: 'play', action: () => animateInKaneMotion(g) },
+            { label: 'Afficher dans l’Explorateur', icon: 'folder-open', action: () => revealItem(g), disabled: !(N && N.studioReveal) },
+            { label: 'Voir cette image', icon: 'eye', action: () => showGallery(g) },
+            { label: 'Copier l’image', icon: 'copy', action: () => g.blob ? KS.preview.copy(g.blob) : KS.preview.copy(g.canvas) },
+          ], e.clientX, e.clientY);
+        });
+        return t;
+      }));
+      const on = f.querySelector('img.on'); if (on) on.scrollIntoView({ block: 'nearest' });
+      return;
+    }
+    // mode === 'history'
+    if (!histLoaded) loadDiskHistory();
+    const search = h('input.fx-in', { type: 'search', placeholder: 'Filtrer…', value: histQuery, spellcheck: false, 'aria-label': 'Filtrer l’historique disque' });
+    const runSearch = U.debounce(() => { loadDiskHistory(); }, 180);
+    search.addEventListener('input', () => { histQuery = search.value; runSearch(); });
+    search.addEventListener('keydown', e => e.stopPropagation());
+    const favBtn = h('button.fx-film-fav' + (histOnlyFav ? '.on' : ''), { type: 'button', text: '★', title: 'Afficher uniquement les favoris', 'aria-pressed': String(histOnlyFav) });
+    favBtn.addEventListener('click', () => { histOnlyFav = !histOnlyFav; renderFilm(); });
+    const list = histItems.filter(x => !histOnlyFav || histFavs.has(x.path));
+    const cards = list.length ? list.map(item => {
+      const src = item.url || (item.path ? 'file:///' + String(item.path).replace(/\\/g, '/') : '');
+      const starred = histFavs.has(item.path);
+      const im = h('img', { src, alt: '', loading: 'lazy', title: item.name || item.path || '' });
+      im.addEventListener('click', () => openHistoryItem(item));
+      const star = h('button.fx-hstar' + (starred ? '.on' : ''), { type: 'button', text: '★', title: starred ? 'Retirer des favoris' : 'Ajouter aux favoris' });
+      star.addEventListener('click', e => { e.stopPropagation(); toggleFav(item.path); renderFilm(); });
+      const cell = h('div.fx-hitem', im, star);
+      cell.addEventListener('contextmenu', e => {
         e.preventDefault(); e.stopPropagation();
         ui.menu([
-          { label: 'Afficher dans l’Explorateur', icon: 'folder-open', action: () => revealItem(g), disabled: !(N && N.studioReveal) },
-          { label: 'Voir cette image', icon: 'eye', action: () => showGallery(g) },
-          { label: 'Copier l’image', icon: 'copy', action: () => g.blob ? KS.preview.copy(g.blob) : KS.preview.copy(g.canvas) },
-        ], e.clientX, e.clientY);
+          { label: 'Ouvrir dans la scène', icon: 'eye', action: () => openHistoryItem(item) },
+          { label: 'Animer dans KaneMotion', icon: 'play', action: () => animateInKaneMotion({ name: item.name, path: item.path }) },
+          { label: starred ? 'Retirer des favoris' : 'Ajouter aux favoris', icon: 'sparkles', action: () => { toggleFav(item.path); renderFilm(); } },
+          item.path && N && N.showInFolder ? { label: 'Afficher dans l’Explorateur', icon: 'folder-open', action: () => N.showInFolder(item.path) } : null,
+        ].filter(Boolean), e.clientX, e.clientY);
       });
-      return t;
-    }));
-    const on = f.querySelector('img.on'); if (on) on.scrollIntoView({ block: 'nearest' });
+      return cell;
+    }) : [h('div.fx-film-empty', { text: !histLoaded ? 'Chargement…' : histOnlyFav ? 'Aucun favori.' : 'Aucune image enregistrée.' })];
+    fillEl(f, head, h('div.fx-film-tools', search, favBtn), ...cards);
   }
   async function showGallery(g) {
     const o = OUT.t2i, i = o.items.findIndex(x => x.gid === g.id);
@@ -1906,6 +2039,39 @@
   /* ---------------------------------------------------------------- génération */
   let BUSY = null, PREPARING = null, progTimer = null, tickBusy = false;
   let LOOP = null; // génération en série : { k, total (0 = infinie), done, stop }
+  const QUEUE = []; // file d'attente locale : [{ id, k, label, st, i2iMode, i2iDoc, lockedSeed }]
+  function renderQueueBar(c) {
+    const bar = c && c.qbar; if (!bar) return;
+    bar.hidden = !QUEUE.length;
+    if (!QUEUE.length) return bar.replaceChildren();
+    const chips = QUEUE.map((q, idx) => {
+      const rm = h('button', { type: 'button', text: '×', title: 'Retirer de la file', 'aria-label': 'Retirer de la file' });
+      rm.addEventListener('click', () => { QUEUE.splice(idx, 1); renderGenButtons(); });
+      return h('span.fx-qchip', { title: (q.k === 'i2i' ? '[Img2Img] ' : '') + q.label }, h('span', { text: `${idx + 1}. ${q.label}` }), rm);
+    });
+    const clear = h('button.fx-qclear', { type: 'button', text: 'Vider la file' });
+    clear.addEventListener('click', () => { QUEUE.length = 0; renderGenButtons(); });
+    fillEl(bar, h('span.fx-qbar-h', { text: `File · ${QUEUE.length}` }), ...chips, clear);
+  }
+  function renderQueueBars() { for (const c of [CTX.t2i, CTX.i2i]) renderQueueBar(c); }
+  function enqueueGen(k) {
+    const st = clone(FX[k]);
+    const label = (st.prompt || '').replace(/<[^>]+>/g, '').trim().slice(0, 48) || (k === 'i2i' ? 'Img2Img' : 'Sans invite');
+    QUEUE.push({
+      id: U.uid(), k, label, st,
+      i2iMode: k === 'i2i' ? FX.i2iMode : null,
+      i2iDoc: k === 'i2i' && i2iDoc ? snapshotSource(i2iDoc) : null,
+      lockedSeed: lockedSeed[k] ? { ...lockedSeed[k] } : null,
+    });
+    renderGenButtons();
+    KS.toast(`Ajouté à la file d’attente (${QUEUE.length})`, 'info', 1800);
+  }
+  async function drainQueue() {
+    if (BUSY || PREPARING || detailing || LOOP || !QUEUE.length) return;
+    const next = QUEUE.shift();
+    renderGenButtons();
+    await generate(next.k, null, next);
+  }
   async function tick() {
     if (tickBusy || !BUSY) return; tickBusy = true;
     try {
@@ -1962,7 +2128,7 @@
     return [en, tags.join(' ')].filter(Boolean).join(' ');
   }
   async function payloadFor(k, st, strictPrompt = false, { useLock = true } = {}) {
-    if (KS.animationBusy) throw new Error('Le moteur IA est réservé à Animation Wallpaper Engine. Attendez la fin de sa tâche.');
+    if (KS.animationBusy) throw new Error('Le moteur IA est réservé à KaneMotion. Attendez la fin de sa tâche.');
     const strictCat = !!(cat && !cat.stale && Array.isArray(cat.allSamplers));
     const sr = resolveSampler(st.sampler_name), scr = resolveScheduler(st.scheduler);
     if (strictCat && !sr.ok) throw new Error(`Échantillonneur « ${sr.value} » introuvable dans ce moteur. Choisissez une méthode disponible dans Réglages.`);
@@ -2028,24 +2194,46 @@
     return !!r;
   }
   // Renvoie true quand de nouvelles images sont arrivées (sert à la génération en série)
-  async function generate(k, loop = null) {
-    if (BUSY || PREPARING || detailing || (LOOP && LOOP !== loop)) return false;
+  async function generate(k, loop = null, queued = null) {
+    if (BUSY || PREPARING || detailing || (LOOP && LOOP !== loop)) {
+      if (!loop && !queued && !LOOP) { enqueueGen(k); return false; }
+      return false;
+    }
     CTX.i2i.finishStroke && CTX.i2i.finishStroke();
     const prep = PREPARING = { k, canceled: false };
     const before = OUT[k].items;
     renderGenButtons();
+    let ok = false;
+    const prevMode = queued && k === 'i2i' ? FX.i2iMode : null;
+    const prevDoc = queued && k === 'i2i' ? i2iDoc : null;
+    const prevLock = queued ? lockedSeed[k] : undefined;
     try {
       if (await trainingRuns() || prep.canceled) return false;
       if (!(await ensureCat()) || prep.canceled) return false;
-      const st = FX[k]; st.seed = -1; st.subseed = -1; save();
+      const st = queued ? queued.st : FX[k];
+      if (queued) {
+        if (k === 'i2i') { FX.i2iMode = queued.i2iMode || FX.i2iMode; if (queued.i2iDoc) i2iDoc = queued.i2iDoc; }
+        lockedSeed[k] = queued.lockedSeed || null;
+      } else {
+        st.seed = -1; st.subseed = -1; save();
+      }
       const p = await payloadFor(k, st);
       if (prep.canceled) return false;
       rememberPrompt(st);
-      if (k === 't2i') await runT2I(p);
+      if (k === 't2i') await runT2I(p, undefined, snapParams(st));
       else await runI2I(p, st);
-      return OUT[k].items !== before;
+      ok = OUT[k].items !== before;
+      return ok;
     } catch (e) { KS.toast('Génération impossible : ' + e.message, 'err', 7000); return false; }
-    finally { if (PREPARING === prep) PREPARING = null; renderGenButtons(); }
+    finally {
+      if (queued) {
+        if (k === 'i2i') { FX.i2iMode = prevMode; i2iDoc = prevDoc; }
+        lockedSeed[k] = prevLock;
+      }
+      if (PREPARING === prep) PREPARING = null;
+      renderGenButtons();
+      if (ok && !LOOP && !detailing && QUEUE.length) setTimeout(drainQueue, 0);
+    }
   }
   /* ---------------------------------------------------------------- génération en série / infinie (clic droit sur Générer) */
   async function generateLoop(k, total) {
@@ -2184,23 +2372,24 @@
     const sizeBody = ex.mode === 'to'
       ? h('div.fx-col', row2(slider('Largeur', ex, 'w', 64, 8192, 8), slider('Hauteur', ex, 'h', 64, 8192, 8)), check('Recadrer pour remplir', ex, 'crop'))
       : h('div.fx-col', slider('Agrandissement (×)', ex, 'resize', 1, 8, 0.05), src ? h('div.fx-info', { text: `${src.canvas.width} × ${src.canvas.height} → ${Math.round(src.canvas.width * ex.resize)} × ${Math.round(src.canvas.height * ex.resize)}` }) : null);
-    const left = h('div.fx-left',
-      tabs([['single', 'Une image'], ['batch', 'Plusieurs images']], ex.batch ? 'batch' : 'single', v => { ex.batch = v === 'batch'; save(); render(); }),
+    const left = h('div.fx-v3-side',
+      h('div.fx-sect-h', { text: 'Agrandir (Extras)' }),
+      tabs([['single', 'Une image'], ['batch', 'Plusieurs images']], ex.batch ? 'batch' : 'single', v => { ex.batch = v === 'batch'; save(); render(); }, '.fx-subtabs'),
       ex.batch
         ? h('div.fx-panel', tbtn('Choisir des images…', async () => { const files = await N.openDialog({ title: 'Images à agrandir', multi: true, filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp'] }] }); if (files && files.length) { OUT.exBatch = files; render(); } }, '.primary'),
           h('div.fx-info', { text: OUT.exBatch && OUT.exBatch.length ? OUT.exBatch.length + ' image(s) : ' + OUT.exBatch.map(f => f.name).slice(0, 5).join(', ') : 'Aucune image choisie' }))
         : h('div.fx-panel', zone, srcBtns),
-      h('div.fx-panel', h('div.fx-acc.open.active', h('div.fx-acc-h', h('span.fx-acc-t', { text: 'Agrandissement' })), h('div.fx-acc-b', sizeTabs, sizeBody,
-        row2(select('Modèle d’agrandissement', ups, ex, 'up1'), select('Second modèle (mélange)', ups, ex, 'up2')), slider('Part du second modèle', ex, 'vis2', 0, 1, 0.001)))));
-    els.exGen = h('div.fx-genbox');
+      h('div.fx-panel', h('div.fx-sect-h', { text: 'Réglages d’agrandissement' }), sizeTabs, sizeBody,
+        row2(select('Modèle d’agrandissement', ups, ex, 'up1'), select('Second modèle (mélange)', ups, ex, 'up2')), slider('Part du second modèle', ex, 'vis2', 0, 1, 0.001)),
+      els.exGen = h('div.fx-genbox'));
     els.exOut = h('div.fx-exout');
-    const wrap = h('div.fx-gen', h('div.fx-cols', left, h('div.fx-out', els.exGen, els.exOut)));
+    const wrap = h('div.fx-v3-split', left, h('div.fx-v3-main', els.exOut));
     renderExOut();
     return wrap;
   }
   function renderExGen() {
     const g = els.exGen; if (!g) return;
-    if (KS.animationBusy && !BUSY && !PREPARING) { g.replaceChildren(h('button.fx-generate', { text: 'Moteur utilisé par Animation Wallpaper Engine', disabled: true })); return; }
+    if (KS.animationBusy && !BUSY && !PREPARING) { g.replaceChildren(h('button.fx-generate', { text: 'Moteur utilisé par KaneMotion', disabled: true })); return; }
     if (BUSY || PREPARING) { const i = h('button.fx-interrupt', { text: 'Interrompre', title: 'Interrompre (Ctrl+Entrée)' }); i.addEventListener('click', interrupt); g.replaceChildren(i); return; }
     const b = h('button.fx-generate', { text: 'Agrandir', title: 'Agrandir (Ctrl+Entrée)' }); b.addEventListener('click', runExtras); g.replaceChildren(b);
   }
@@ -2277,12 +2466,13 @@
     const fromDoc = tbtn('Depuis Retouche', () => { if (!d) return KS.toast('Aucun document ouvert', 'info'); OUT.png = { canvas: d.composite(), name: d.name, text: d.genInfo || '', chunks: d.genInfo ? { parameters: d.genInfo } : {} }; render(); });
     const it = o && { canvas: o.canvas, info: o.text, bytes: o.bytes };
     const others = o ? Object.entries(o.chunks).filter(([k2]) => k2 !== 'parameters') : [];
-    const right = h('div.fx-out',
+    const right = h('div.fx-v3-main',
+      h('div.fx-sect-h', { text: 'Paramètres de génération' }),
       h('div.fx-outinfo.fx-pnginfo', { text: o ? (o.text || 'Aucun paramètre de génération dans cette image.') + others.map(([k2, v]) => `\n\n${k2}:\n${v}`).join('') : 'Les paramètres de génération de l\'image (Prompt, Negative prompt, Steps, Sampler…) apparaîtront ici.' }),
       h('div.fx-outbtns', ...[['txt2img', 'Réutiliser les réglages dans Créer'], ['img2img', 'Envoyer vers Img2Img'], ['inpaint', 'Envoyer vers Inpaint'], ['extras', 'Agrandir']].map(([t, l]) => {
         const b = tbtn(l, () => { if (!o) return; if (t === 'txt2img' && !o.text) return KS.toast('Aucun paramètre à envoyer', 'info'); sendTo(t, it); }); b.disabled = !o; return b;
       }), o && o.text ? tbtn('Copier', () => { navigator.clipboard.writeText(o.text); KS.toast('Copié', 'ok', 900); }) : null));
-    return h('div.fx-gen', h('div.fx-cols', h('div.fx-left', h('div.fx-panel', zone, h('div.fx-outbtns', tbtn('Importer une image…', pick), fromDoc))), right));
+    return h('div.fx-v3-split', h('div.fx-v3-side', h('div.fx-sect-h', { text: 'Image PNG' }), h('div.fx-panel', zone, h('div.fx-outbtns', tbtn('Importer une image…', pick), fromDoc))), right);
   }
 
   /* ---------------------------------------------------------------- Settings */
@@ -2327,6 +2517,7 @@
           { label: 'Ajouter comme calque', icon: 'layers', action: use(addAsLayer), disabled: !D() },
           { label: 'Envoyer vers Img2Img', icon: 'image', action: use(x2 => sendTo('img2img', x2)) },
           { label: 'Envoyer vers Inpaint', icon: 'brush', action: use(x2 => sendTo('inpaint', x2)) },
+          { label: 'Animer dans KaneMotion', icon: 'play', action: () => animateInKaneMotion(it) },
           { label: 'Réutiliser ces réglages (Créer)', icon: 'history', action: () => sendTo('txt2img', it), disabled: !it.info },
           { label: 'Copier l’image', icon: 'copy', action: () => it.blob ? KS.preview.copy(it.blob) : KS.preview.copy(it.canvas) },
           N && N.studioReveal ? { label: 'Afficher dans l’Explorateur', icon: 'folder-open', action: () => revealItem(it) } : null,
@@ -2345,7 +2536,7 @@
     if (!editorRoot) return;
     const d = D(), active = BUSY || PREPARING;
     if (editorModel) { editorModel.textContent = cat ? 'Modèle : ' + (norm(cat.current.model) || 'modèle actif de Forge') : 'Modèle et réglages du Studio IA.'; editorModel.title = editorModel.textContent; }
-    if (editorStatus) editorStatus.textContent = KS.animationBusy ? 'Le moteur IA sera disponible à la fin de la tâche Animation Wallpaper Engine.' : active
+    if (editorStatus) editorStatus.textContent = KS.animationBusy ? 'Le moteur IA sera disponible à la fin de la tâche KaneMotion.' : active
       ? (active.stopping || active.canceled ? 'Interruption…' : active.k === 'edit' ? 'Génération du dessin…' : 'Une génération est en cours dans le Studio.')
       : !d ? 'Ouvrez un document pour ajouter un dessin.'
       : FX.editor.target === 'selection' ? (d.selection.bounds ? 'Le dessin sera ajouté dans la sélection, avec un masque modifiable.' : 'Sélectionnez la zone à dessiner avec le lasso ou le rectangle de sélection.')
@@ -2449,7 +2640,6 @@
   for (const ev of ['doc', 'selection']) KS.on(ev, refreshEditorDraw);
   KS.on('animation-gpu', () => { renderGenButtons(); renderExGen(); refreshEditorDraw(); });
   KS.on('studio', on => { if (!on) renderEditorDraw(); });
-  KS.genPanel = { render, reload: loadCat, mount() {}, unmount() {} };
   C.openStudioTab = async tab => { FX.tab = tab; save(); await C.toggleStudio(true); render(); };
   C.openGenPanel = () => D() && !SD.on ? C.sendToStudio('img2img') : (async () => { FX.tab = 'img2img'; save(); await C.toggleStudio(true); render(); })();
   // Résultats des commandes de l'espace Édition (remplissage génératif…) : galerie et enregistrement
@@ -2569,11 +2759,14 @@
       if (KS.engine && !KS.animationBusy) KS.engine.ensure({ quiet: true }).then(ok => { if (ok && (!cat || cat.stale)) loadCat().then(warm); else if (ok) { renderTop(); warm(); } });
       else loadCat();
     } else {
+      closePop();
+      clearObservers();
+      for (const c of Object.values(CTX)) if (c.find && c.find.destroy) c.find.destroy();
       CTX.i2i.finishStroke && CTX.i2i.finishStroke();
       CTX.i2i.finishStroke = null; CTX.i2i.paintDraw = null;
       if (root) { root.replaceChildren(); root.className = ''; }
-      for (const c of Object.values(CTX)) { c.left = null; c.genbox = null; c.promptTa = null; c.modes = null; }
-      els.out = null; els.i2iOut = null;
+      for (const c of Object.values(CTX)) { c.left = null; c.genbox = null; c.promptTa = null; c.modes = null; c.qbar = null; }
+      els.out = els.i2iOut = els.film = els.drawer = els.progView = els.progBar = els.progTxt = els.progImg = els.exGen = els.exOut = null;
     }
     KS.prefs.studio = on; KS.prefs.save();
     switchBtns.forEach(b => b.classList.toggle('on', (b.dataset.v === 'studio') === on));

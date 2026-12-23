@@ -60,7 +60,13 @@
         ta._kfMirror = h('div.kf-mirror');
         ta.parentElement.appendChild(ta._kfMirror);
         ta.addEventListener('scroll', () => { ta._kfMirror.scrollTop = ta.scrollTop; });
-        new ResizeObserver(() => { if (F.open && ta._kfMirror.style.display !== 'none') mirror(ta); }).observe(ta);
+      }
+      if (!ta._kfRo) {
+        ta._kfRo = new ResizeObserver(() => {
+          if (!ta.isConnected) { ta._kfRo.disconnect(); ta._kfRo = null; return; }
+          if (F.open && ta._kfMirror.style.display !== 'none') mirror(ta);
+        });
+        ta._kfRo.observe(ta);
       }
       const m = ta._kfMirror, cs = getComputedStyle(ta);
       m.style.display = '';
@@ -128,8 +134,12 @@
     };
     F.hide = () => {
       F.open = false; bar.hidden = true; F.matches = []; F.index = -1; paint();
+      for (const ta of prompts()) { if (ta._kfRo) { ta._kfRo.disconnect(); ta._kfRo = null; } }
       if (c.findBtn) c.findBtn.classList.remove('on');
       if (c.promptTa) c.promptTa.focus({ preventScroll: true });
+    };
+    F.destroy = () => {
+      for (const ta of prompts()) { if (ta._kfRo) { ta._kfRo.disconnect(); ta._kfRo = null; } }
     };
     F.toggle = () => F.open ? F.hide() : F.show();
     F.refresh = () => { if (F.open) compute(true); };

@@ -12,8 +12,8 @@ import sys
 import time
 from contextlib import contextmanager
 
-COMPONENTS = {'studio': 'sd-webui-forge-classic', 'comfyui': 'ComfyUI', 'wallpaper': 'wallpaper-engine-animator', 'training': 'sd-scripts'}
-FOLDERS = {'studio': 'studio', 'comfyui': 'ComfyUI', 'wallpaper': 'Animation', 'training': 'sd-scripts'}
+COMPONENTS = {'studio': 'sd-webui-forge-classic', 'comfyui': 'ComfyUI', 'wallpaper': 'KaneMotion', 'training': 'sd-scripts'}
+FOLDERS = {'studio': 'studio', 'comfyui': 'ComfyUI', 'wallpaper': 'KaneMotion', 'training': 'sd-scripts'}
 TEXT = {'.py', '.json', '.yaml', '.yml', '.toml', '.ini', '.cfg', '.pth', '.egg-link', '.bat', '.ps1', '.sh', '.txt', '.cmd'}
 
 
@@ -246,7 +246,10 @@ print(json.dumps(out))'''
         for key, component in self.report['components'].items():
             if component['phase'] not in ('verified', 'probed'):
                 raise RuntimeError('Copie non vérifiée : ' + key)
-            directory = Path(component['directory']); python = directory / 'venv' / 'Scripts' / 'python.exe'
+            directory = Path(component['directory'])
+            python = directory / 'python' / 'python.exe'
+            if not python.exists():
+                python = directory / 'venv' / 'Scripts' / 'python.exe'
             if not python.exists():
                 # sd-scripts peut réutiliser le Python du Studio, comme avant la migration.
                 python = Path(self.report['components']['studio']['directory']) / 'venv' / 'Scripts' / 'python.exe'

@@ -166,7 +166,7 @@
   // Adresse du moteur : celui que Kanevas démarre (engine.js), sinon l'adresse réglée à la main
   G.url = () => (KS.engine && KS.engine.url) || G.settings().url;
   G.forge = async (fresh = false, opts = {}) => {
-    if (KS.animationBusy) { forgeCache = { t: Date.now(), s: null, err: 'Le moteur IA est réservé à Animation Wallpaper Engine.' }; return null; }
+    if (KS.animationBusy) { forgeCache = { t: Date.now(), s: null, err: 'Le moteur IA est réservé à KaneMotion.' }; return null; }
     if (!N || !N.forgeStatus) return null;
     if (!fresh && forgeCache && Date.now() - forgeCache.t < 15000) return forgeCache.s;
     if (KS.engine && !opts.noStart && !(await KS.engine.ensure())) { forgeCache = { t: Date.now(), s: null, err: KS.engine.error || 'Moteur IA arrêté' }; return null; }
@@ -388,38 +388,6 @@
     const B = U.rectIntersect(U.rectInt(d.selection.bounds), d.rect); if (!B) return;
     if (!(await G.lamaReady(true))) { C.contentAwareFill(d); return; }
     await G.fillRegion(d, U.copyCanvas(d.selection.mask), B, { prompt: '' }, { name: 'Suppression', hist: 'Supprimer avec l\'IA' });
-  };
-
-  /* ---------------------------------------------------------------- générer une image (txt2img) */
-  // Nouvelle image dans un calque : elle couvre la sélection (avec son masque) ou toute la zone de travail
-  C.generateImage = async (prompt, opts = {}) => {
-    const d = D(); if (!d) return;
-    const st = { ...G.settings(), ...opts };
-    const raw = (prompt ?? st.prompt ?? '').trim();
-    if (!raw) { KS.toast('Décrivez l\'image à générer (panneau IA)', 'info'); KS.panels.focus('generate'); return; }
-    const forge = await G.forge(true);
-    if (!forge) { KS.toast(G.forgeError() + ' : lancez Forge depuis Kane OS', 'err', 5000); return; }
-    const sel = d.selection.active ? U.rectIntersect(U.rectInt(d.selection.bounds), d.rect) : null;
-    const R = sel || d.rect;
-    const k = Math.sqrt(1048576 / (R.w * R.h));
-    const W = U.clamp(Math.round(R.w * k / 64) * 64, 256, 2048), H = U.clamp(Math.round(R.h * k / 64) * 64, 256, 2048);
-    try {
-      const pp = await G.preparePrompt(raw, forge, st);
-      const payload = { prompt: pp.prompt, negative_prompt: pp.negative, steps: st.steps, cfg_scale: st.cfg, width: W, height: H,
-        batch_size: U.clamp(st.count | 0, 1, 4), n_iter: 1, seed: st.seed != null && st.seed !== '' ? +st.seed : -1, save_images: false, send_images: true, ...pp.extra };
-      if (pp.sampler) payload.sampler_name = pp.sampler;
-      if (pp.scheduler) payload.scheduler = pp.scheduler;
-      if (G.scriptsFor) G.addScripts(payload, await G.scriptsFor(st, 'txt'));
-      if (G.extraParams) Object.assign(payload, G.extraParams(st, 'txt'));
-      const job = { txt: true, payload, W, H, R };
-      if (payload.enable_hr) { job.outW = Math.round(W * payload.hr_scale / 8) * 8; job.outH = Math.round(H * payload.hr_scale / 8) * 8; }
-      const res = await G.forgeRun(job);
-      if (pp.shown !== raw) KS.toast('Envoyé à Forge : « ' + pp.shown + ' »', 'info', 5000);
-      res.job = job;
-      const alpha = U.canvas(d.width, d.height), ax = alpha.getContext('2d');
-      if (sel) ax.drawImage(d.selection.mask, 0, 0); else { ax.fillStyle = '#fff'; ax.fillRect(0, 0, d.width, d.height); }
-      return G.addGenLayer(d, res, alpha, { name: 'Image : ' + raw.slice(0, 40), prompt: raw, hist: 'Générer une image', feather: sel ? undefined : 0 });
-    } catch (e) { KS.toast('Génération impossible : ' + e.message, 'err', 6000); }
   };
 
   /* ---------------------------------------------------------------- développement génératif */

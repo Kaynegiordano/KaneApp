@@ -5,7 +5,7 @@ module.exports = function managedRuntimes(profile) {
   const file = path.join(profile, 'managed-runtimes.json');
   const read = () => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return { active: false }; } };
   const write = value => { fs.mkdirSync(profile, { recursive: true }); fs.writeFileSync(file + '.tmp', JSON.stringify(value, null, 2)); fs.renameSync(file + '.tmp', file); };
-  const entries = { studio: 'launch.py', comfyui: 'main.py', wallpaper: 'outils/peintre.py', training: 'anima_train_network.py' };
+  const entries = { studio: 'launch.py', comfyui: 'main.py', wallpaper: 'studio/server.py', training: 'anima_train_network.py' };
   function inspect(reportFile) {
     if (fs.existsSync(path.join(path.dirname(reportFile), 'migration.lock'))) throw new Error('Attendez la fin de la migration avant activation');
     const report = JSON.parse(fs.readFileSync(reportFile, 'utf8'));
@@ -13,7 +13,7 @@ module.exports = function managedRuntimes(profile) {
     const base = fs.realpathSync(path.dirname(reportFile));
     if (fs.realpathSync(report.destination) !== base) throw new Error('Destination du rapport incohérente');
     for (const [id, entry] of Object.entries(entries)) {
-      const component = report.components?.[id];
+      const component = report.components?.[id] || (id === 'wallpaper' ? report.components?.kanemotion : null);
       if (component?.phase !== 'probed') throw new Error('Environnement non testé : ' + id);
       const dir = fs.realpathSync(component.directory);
       const relative = path.relative(base, dir);
@@ -24,7 +24,10 @@ module.exports = function managedRuntimes(profile) {
       if (!manifest || manifest.startsWith('..') || path.isAbsolute(manifest)) throw new Error('Manifeste de copie invalide : ' + id);
       const needed = new Set([path.normalize(entry)]);
       const localPython = path.relative(dir, component.python);
-      if (!localPython.startsWith('..') && !path.isAbsolute(localPython)) { needed.add(localPython); needed.add(path.normalize('venv/pyvenv.cfg')); }
+      if (!localPython.startsWith('..') && !path.isAbsolute(localPython)) {
+        needed.add(localPython);
+        if (fs.existsSync(path.join(dir, 'venv', 'pyvenv.cfg'))) needed.add(path.normalize('venv/pyvenv.cfg'));
+      }
       for (const line of fs.readFileSync(component.manifest, 'utf8').split('\n').filter(Boolean)) {
         const item = JSON.parse(line), name = path.normalize(item.path);
         if (!needed.has(name)) continue;
@@ -43,16 +46,25 @@ module.exports = function managedRuntimes(profile) {
   }
   return {
     read,
-    directory(id, fallback) { const value = read(); return value.active ? value.components[id]?.directory || fallback : fallback; },
+    directory(id, fallback) {
+      const value = read();
+      if (!value.active) return fallback;
+      if (id === 'wallpaper') return value.components?.kanemotion?.directory || value.components?.wallpaper?.directory || fallback;
+      return value.components?.[id]?.directory || fallback;
+    },
     environment(id, base = process.env) {
       const value = read(); if (!value.active) return base;
+      const comp = (id === 'wallpaper' ? (value.components?.kanemotion || value.components?.wallpaper) : value.components?.[id]);
+      if (!comp) return base;
       const old = Object.values(value.components).filter(c => c.source);
       const inside = (dir, file) => { const relative = path.relative(dir, file.replace(/^"|"$/g, '')); return !relative || !relative.startsWith('..') && !path.isAbsolute(relative); };
       const clean = String(base.PATH || '').split(path.delimiter).filter(item => !old.some(c => inside(c.source, item)));
-      const result = { ...base, PATH: [path.join(value.components[id].directory, 'venv/Scripts'), value.media.directory, ...clean].join(path.delimiter),
-        VIRTUAL_ENV: path.join(value.components[id].directory, 'venv'), IMAGEIO_FFMPEG_EXE: value.media.ffmpeg };
+      const pyDir = fs.existsSync(path.join(comp.directory, 'python', 'python.exe')) ? path.join(comp.directory, 'python') : path.join(comp.directory, 'venv', 'Scripts');
+      const result = { ...base, PATH: [pyDir, value.media.directory, ...clean].join(path.delimiter),
+        IMAGEIO_FFMPEG_EXE: value.media.ffmpeg };
+      if (fs.existsSync(path.join(comp.directory, 'venv', 'Scripts', 'python.exe'))) result.VIRTUAL_ENV = path.join(comp.directory, 'venv');
       delete result.PYTHONPATH; delete result.PYTHONHOME;
-      for (const key of ['WEA_PROJETS', 'HF_HOME', 'HF_HUB_CACHE', 'TRANSFORMERS_CACHE', 'TORCH_HOME']) {
+      for (const key of ['KANEMOTION_PROJECTS', 'WEA_PROJETS', 'HF_HOME', 'HF_HUB_CACHE', 'TRANSFORMERS_CACHE', 'TORCH_HOME']) {
         if (!base[key] || !path.isAbsolute(base[key])) continue;
         const owner = old.find(c => inside(c.source, base[key]));
         if (owner) result[key] = path.join(owner.directory, path.relative(owner.source, base[key]));

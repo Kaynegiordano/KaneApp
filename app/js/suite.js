@@ -12,7 +12,7 @@
   let resolveReady; S.ready = new Promise(r => resolveReady = r);
   const captures = new WeakMap(), animations = new Map();
   const mediaURL = p => 'kcm://f/' + encodeURIComponent(p);
-  const titleOf = source => ({ edition: 'Retouche', studio: 'Studio IA', lora: 'Lora Studio', wallpaper: 'Animation Live2D', comfyui: 'Vidéo IA', kanedlss: 'Kane DLSS', video: 'Montage', import: 'Import' })[source] || source;
+  const titleOf = source => ({ edition: 'Retouche', studio: 'Studio IA', lora: 'Lora Studio', wallpaper: 'KaneMotion', comfyui: 'Vidéo IA', kanedlss: 'Kane DLSS', video: 'Montage', import: 'Import' })[source] || source;
   const action = (label, fn, cls = '', disabled = false, icon) => {
     const b = ui.btn(label, () => S.run(label, fn).catch(() => {}), cls, icon); b.disabled = disabled; return b;
   };
@@ -204,7 +204,7 @@
   async function modalChoice(title, message, buttons) { return (await KS.modal({ title, body: h('p', { text: message }), buttons }).done); }
   S.importAnimation = async file => {
     await S.ready;
-    if (!file) file = (await N.openDialog({ title:'Ouvrir une image dans Animation Wallpaper Engine', multi:false, filters:[{name:'Images',extensions:['png','jpg','jpeg','webp','bmp','gif','avif']}] }))?.[0];
+    if (!file) file = (await N.openDialog({ title:'Ouvrir une image dans KaneMotion', multi:false, filters:[{name:'Images',extensions:['png','jpg','jpeg','webp','bmp','gif','avif']}] }))?.[0];
     if (!file) return;
     if (file.error) throw new Error(file.error);
     if (!file.data || file.data.byteLength > 100 * 1024 * 1024) throw new Error('Choisissez une image de moins de 100 Mo');
@@ -234,6 +234,43 @@
     await KS.ws.request('wallpaper', 'open', { dossier });
     drawer.hidden = true; KS.toast(decision === 'update' ? 'Source mise à jour. Les zones sont conservées ; vérifiez-les avant de régénérer.' : 'Animation prête : peignez les zones à mettre en mouvement.', 'ok', 4500);
     return true;
+  };
+  S.animateFromStudio = async ({ blob, bytes, canvas, name, prompt, path: filePath } = {}) => {
+    await S.ready;
+    let data = null;
+    if (bytes instanceof Uint8Array) data = bytes;
+    else if (blob) data = new Uint8Array(await blob.arrayBuffer());
+    else if (canvas) data = new Uint8Array(await (await U.blobFromCanvas(canvas)).arrayBuffer());
+    else if (filePath) {
+      const f = await N.readFile(filePath);
+      if (f.error) throw new Error(f.error);
+      data = new Uint8Array(f.data);
+    }
+    if (!data || !data.byteLength) throw new Error('Aucune image à animer dans KaneMotion');
+    const title = String(name || (prompt ? String(prompt).split(/[,\n]/)[0].trim() : '') || S.project?.name || 'Illustration').slice(0, 80);
+    // 1) Décharger Forge (libération VRAM)
+    if (N.vramRelease) {
+      const rel = await N.vramRelease().catch(() => null);
+      if (rel?.kanemotion === 'busy') throw new Error('KaneMotion est occupé. Attendez la fin de sa tâche.');
+    }
+    // 2) Assurer KaneMotion
+    await KS.ws.ensure('wallpaper');
+    // 3) Envoyer le PNG via N.weaNew
+    const created = await N.weaNew(title, data);
+    if (!created?.ok) throw new Error(created?.error || 'Impossible de créer le projet KaneMotion');
+    const dossier = created.dossier;
+    if (S.project?.id) {
+      try {
+        const p = await call('animation', { project: S.project.id, value: { dossier, updated: Date.now() } });
+        adopt(p);
+      } catch { /* facultatif */ }
+    }
+    // 4) Basculer sur l'espace wallpaper et ouvrir le dossier dans KaneMotion
+    KS.ws.go('wallpaper');
+    await KS.ws.request('wallpaper', 'open', { dossier });
+    drawer.hidden = true;
+    KS.toast('Image envoyée dans KaneMotion.', 'ok', 4500);
+    return { ok: true, dossier };
   };
   S.resumeAnimation = async () => {
     const link = S.project.animation; if (!link) return KS.ws.go('wallpaper');
@@ -296,7 +333,7 @@
       const check = h('input', { type: 'checkbox' }); check.addEventListener('change', () => check.checked ? selected.add(it.path) : selected.delete(it.path));
       grid.append(h('label', check, preview, h('span', { text: it.name })));
     }
-    if (!outputs.length) grid.append(h('p.note', { text: 'Aucun résultat disponible. Exportez une vidéo depuis Animation Wallpaper Engine ou exécutez votre workflow.' }));
+    if (!outputs.length) grid.append(h('p.note', { text: 'Aucun résultat disponible. Exportez une vidéo depuis KaneMotion ou exécutez votre workflow.' }));
     const ok = await KS.modal({ title: 'Ajouter des résultats au projet', width: 760, body: grid, buttons: [{ label: 'Annuler', value: false }, { label: 'Ajouter la sélection', primary: true, value: true }] }).done;
     if (!ok) return;
     for (const path of selected) { const r = await call('import', { project, path, source: id }); adopt(r.project); }
@@ -407,7 +444,7 @@
       h('div.suite-hero-copy',
         h('span.suite-eyebrow', { text: 'KANEAPP · SUITE CRÉATIVE' }),
         h('h1', { text: p.name }),
-        h('p', { text: 'Générez, entraînez, retouchez, animez en Live2D et montez — tout votre flux créatif unifié.' }),
+        h('p', { text: 'Générez, entraînez, retouchez, animez dans KaneMotion et montez — tout votre flux créatif unifié.' }),
         h('div.suite-hero-meta', ...metaBadges)),
       h('div.suite-project-actions',
         action('Nouveau document', () => KS.cmd.newDoc(), '.primary.small', false, 'file-plus'),
@@ -419,7 +456,7 @@
         pipeline('01', 'Studio IA', 'Générez des images haute définition avec vos modèles ANIMA et LoRA.', 'sparkles', () => C.openStudioTab('txt2img'), { space: 'studio', wide: true, badge: stepBadge('studio') }),
         pipeline('02', 'Retouche', 'Composez, découpez par IA, appliquez vos calques, masques et filtres.', 'image', () => C.toggleStudio(false), { space: 'edit', wide: true, badge: stepBadge('edit') }),
         pipeline('03', 'Lora Studio', 'Entraînez vos LoRA ANIMA et fusionnez checkpoints ou LoRA.', 'layers', () => KS.ws.go('lora'), { space: 'lora', badge: stepBadge('lora') }),
-        pipeline('04', 'Animation Live2D', p.animation ? 'Reprenez votre animation Live2D et ses exports Wallpaper Engine.' : 'Donnez vie à une illustration en temps réel 60 i/s (Live2D & Puppet).', 'motion', () => S.resumeAnimation(), { space: 'wallpaper', badge: stepBadge('wallpaper') }),
+        pipeline('04', 'KaneMotion', p.animation ? 'Reprenez votre animation KaneMotion et ses exports.' : 'Donnez vie à une illustration en temps réel 60 i/s avec KaneMotion.', 'motion', () => S.resumeAnimation(), { space: 'wallpaper', badge: stepBadge('wallpaper') }),
         pipeline('05', 'Vidéo IA', 'Créez des séquences vidéo génératives avec ComfyUI et vos workflows.', 'film', () => KS.ws.go('comfyui'), { space: 'comfyui', badge: stepBadge('comfyui') }),
         pipeline('06', 'Kane DLSS', 'Générez en FL2VA (MiniMax H3), upscalez en 2K/4K Multi-Zones et fluidifiez en 60 i/s.', 'upscale', () => KS.ws.go('kanedlss'), { space: 'kanedlss', wide: true, badge: stepBadge('kanedlss') }),
         pipeline('07', 'Montage', 'Assemblez vos plans, effets, sous-titres et bande son avec rendu IA.', 'timeline', () => S.openVideo(), { space: 'video', wide: true, badge: stepBadge('video') })),

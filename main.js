@@ -1,4 +1,4 @@
-﻿// KaneApp (Kanevas) — processus principal Electron : la fenêtre, les boîtes de dialogue
+// KaneApp (Kanevas) — processus principal Electron : la fenêtre, les boîtes de dialogue
 // de fichiers et l'accès disque. Toute l'application vit dans app/ (renderer).
 const { app, BrowserWindow, ipcMain, dialog, Menu, shell, nativeImage } = require('electron');
 const path = require('path');
@@ -109,7 +109,7 @@ if (!app.requestSingleInstanceLock()) {
           const base = engine.url || (engineDirs().shareExternal && await ping('http://127.0.0.1:7860', 800) ? 'http://127.0.0.1:7860' : 'http://127.0.0.1:' + ENGINE_PORT);
           if (!(await ping(base, 1000))) return;
           const progress = await forgeCall(base, '/sdapi/v1/progress?skip_current_image=true', null, 5000);
-          if (progress?.state?.job_count > 0 || progress?.progress > 0) throw new Error('Le Studio génère encore une image. Attendez sa fin avant Animation Wallpaper Engine.');
+          if (progress?.state?.job_count > 0 || progress?.progress > 0) throw new Error('Le Studio génère encore une image. Attendez sa fin avant KaneMotion.');
           await forgeCall(base, '/sdapi/v1/unload-checkpoint', {}, 60000);
         },
       },
@@ -120,7 +120,7 @@ if (!app.requestSingleInstanceLock()) {
         for (const port of [7860, 7862, 8188, 8780]) {
           const net = require('node:net');
           const busy = await new Promise(resolve => { const socket = net.connect({ host: '127.0.0.1', port }); socket.setTimeout(500); socket.on('connect', () => { socket.destroy(); resolve(true); }); socket.on('error', () => resolve(false)); socket.on('timeout', () => { socket.destroy(); resolve(false); }); });
-          if (busy) throw new Error('Arrêtez les moteurs Studio, Forge, Animation Wallpaper Engine et ComfyUI avant de basculer les copies');
+          if (busy) throw new Error('Arrêtez les moteurs Studio, Forge, KaneMotion et ComfyUI avant de basculer les copies');
         }
       }, reset: () => { forgeDirs = null; integrationRoot = ''; engine.state = 'off'; engine.url = ''; engineEmit(); },
     });
@@ -442,9 +442,38 @@ const forgeBase = url => {
 const GPU_WORK = /^(?:\/sdapi\/v1\/(?:txt2img|img2img|extra-single-image|reload-checkpoint)|\/kane-detailer\/v1\/(?:detail|redo|detect|hands\/train)|\/kane-multidiffusion\/v1\/prompts)$/;
 const ANIMATION_BLOCKED = /^(?:\/sdapi\/v1\/(?:txt2img|img2img|extra-single-image|options|reload-checkpoint)|\/kane-detailer\/v1\/(?:detail|redo|detect|hands\/train)|\/kane-multidiffusion\/v1\/prompts)$/;
 const vram = { idleMin: 0, lastWork: Date.now(), unloaded: false };
+// Verrou VRAM bidirectionnel avec KaneMotion (port 8780) : bloque si occupé, libère sa VRAM sinon.
+async function kaneMotionFreeVram() {
+  let st;
+  try {
+    const res = await fetch('http://127.0.0.1:8780/api/status', { signal: AbortSignal.timeout(1500) });
+    if (!res.ok) return 'off';
+    st = await res.json();
+  } catch {
+    return 'off';
+  }
+  if (st && st.running === true) return 'busy';
+  try {
+    const res = await fetch('http://127.0.0.1:8780/api/vram/free', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+      signal: AbortSignal.timeout(3000),
+    });
+    return res.ok ? 'freed' : 'error';
+  } catch {
+    return 'error';
+  }
+}
+
 async function forgeCall(base, route, body, timeout = 600000) {
-  if (animationBusy && body && ANIMATION_BLOCKED.test(route)) throw new Error('Le moteur IA est réservé à Animation Wallpaper Engine. Attendez la fin de sa tâche.');
-  if (GPU_WORK.test(route)) { vram.lastWork = Date.now(); vram.unloaded = false; }
+  if (animationBusy && body && ANIMATION_BLOCKED.test(route)) throw new Error('KaneMotion est occupé. Attendez la fin de sa tâche.');
+  if (GPU_WORK.test(route)) {
+    const km = await kaneMotionFreeVram();
+    if (km === 'busy') throw new Error('KaneMotion est occupé. Attendez la fin de sa tâche.');
+    vram.lastWork = Date.now();
+    vram.unloaded = false;
+  }
   const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), timeout);
   try {
     const res = await fetch(forgeBase(base) + route, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: ctl.signal } : { signal: ctl.signal });
@@ -782,6 +811,91 @@ ipcMain.handle('studio-reveal', async (_e, q = {}) => {
   shell.openPath(folder);
   return { ok: false, folder };
 });
+// Historique disque du Studio IA : PNG récents sous output/studio/{txt2img,img2img,inpaint}, triés par mtime décroissant.
+const pngInfoCache = new Map();
+async function readPngParametersLight(filePath, mtimeMs) {
+  const key = filePath + ':' + mtimeMs;
+  if (pngInfoCache.has(key)) return pngInfoCache.get(key);
+  let info = '';
+  let fh;
+  try {
+    fh = await fs.promises.open(filePath, 'r');
+    const buf = Buffer.alloc(65536);
+    const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
+    if (bytesRead > 24 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
+      let off = 8;
+      while (off + 12 <= bytesRead) {
+        const len = buf.readUInt32BE(off);
+        const type = buf.toString('latin1', off + 4, off + 8);
+        if (type === 'IDAT' || type === 'IEND') break;
+        const dataStart = off + 8, dataEnd = dataStart + len;
+        if (dataEnd > bytesRead) break;
+        if (type === 'tEXt') {
+          const nul = buf.indexOf(0, dataStart);
+          if (nul > dataStart && nul < dataEnd) {
+            const kw = buf.toString('latin1', dataStart, nul);
+            if (kw === 'parameters') { info = buf.toString('utf8', nul + 1, dataEnd); break; }
+          }
+        }
+        off = dataEnd + 4;
+      }
+    }
+  } catch { /* métadonnées facultatives */ }
+  finally { if (fh) await fh.close().catch(() => {}); }
+  if (pngInfoCache.size > 2000) pngInfoCache.clear();
+  pngInfoCache.set(key, info);
+  return info;
+}
+ipcMain.handle('studio-history', async (_e, opts = {}) => {
+  try {
+    const limit = Math.max(1, Math.min(500, Math.round(Number(opts?.limit) || 120)));
+    const q = String(opts?.query || '').trim().toLowerCase();
+    const root = outputPaths.directory('studio');
+    const folders = ['txt2img', 'img2img', 'inpaint'];
+    const found = [];
+    for (const folder of folders) {
+      const base = path.join(root, folder);
+      let entries;
+      try { entries = await fs.promises.readdir(base, { withFileTypes: true }); } catch { continue; }
+      const dirs = [base];
+      for (const e of entries) {
+        if (e.isDirectory() && !e.name.startsWith('.')) dirs.push(path.join(base, e.name));
+      }
+      for (const dir of dirs) {
+        let files;
+        try { files = await fs.promises.readdir(dir, { withFileTypes: true }); } catch { continue; }
+        for (const f of files) {
+          if (!f.isFile() || !/\.png$/i.test(f.name) || f.name.startsWith('.')) continue;
+          const full = path.join(dir, f.name);
+          const st = await fs.promises.stat(full).catch(() => null);
+          if (!st || !st.isFile()) continue;
+          found.push({
+            path: full,
+            name: f.name,
+            folder,
+            mtime: st.mtimeMs,
+            size: st.size,
+            url: 'kcm://f/' + encodeURIComponent(full),
+          });
+        }
+      }
+    }
+    found.sort((a, b) => b.mtime - a.mtime);
+    const out = [];
+    for (const item of found) {
+      if (out.length >= limit) break;
+      const info = await readPngParametersLight(item.path, item.mtime);
+      if (q) {
+        const hay = (item.name + ' ' + item.folder + ' ' + item.path + ' ' + info).toLowerCase();
+        if (!hay.includes(q)) continue;
+      }
+      out.push({ ...item, info });
+    }
+    return { ok: true, items: out, root };
+  } catch (err) {
+    return { ok: false, items: [], error: String(err.message || err) };
+  }
+});
 // Fiche d'un LoRA, au même format que l'éditeur de Forge (<lora>.json à côté du fichier), et son aperçu
 ipcMain.handle('lora-meta-write', async (_e, name, meta, preview) => {
   try {
@@ -1033,7 +1147,8 @@ ipcMain.handle('vram-release', async () => {
   let studio;
   try { studio = await studioUnload('à la demande'); } catch (e) { studio = 'error'; engineLog('Déchargement impossible : ' + e.message); }
   const comfy = services ? await services.comfyFree() : 'off';
-  return { studio, comfy };
+  const kanemotion = await kaneMotionFreeVram();
+  return { studio, comfy, kanemotion };
 });
 app.on('will-quit', () => { if (!globalThis.__kvKeepEngine) engineKill(); });
 
