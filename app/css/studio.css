@@ -184,10 +184,10 @@
 .fx-film-tools .fx-in { height: 26px; font-size: 11px; padding: 0 6px; border-radius: 6px; }
 .fx-film-fav { width: 26px; height: 26px; flex-shrink: 0; border: 1px solid var(--border); border-radius: 6px; background: var(--field); color: var(--muted); cursor: pointer; font-size: 12px; padding: 0; }
 .fx-film-fav.on { border-color: #eab308; color: #eab308; background: color-mix(in srgb, #eab308 16%, transparent); }
-.fx-film img { width: 100%; aspect-ratio: 1; flex-shrink: 0; object-fit: cover; border: 2px solid transparent; border-radius: 9px; opacity: .78; cursor: pointer; transition: opacity .12s; }
+.fx-film img { width: 100%; aspect-ratio: 1; flex-shrink: 0; object-fit: cover; border: 2px solid transparent; border-radius: 9px; opacity: .78; cursor: pointer; transition: opacity .12s; content-visibility: auto; contain-intrinsic-size: 92px 92px; }
 .fx-film img:hover { opacity: 1; }
 .fx-film img.on { opacity: 1; border-color: var(--accent); }
-.fx-hitem { position: relative; flex-shrink: 0; }
+.fx-hitem { position: relative; flex-shrink: 0; content-visibility: auto; contain-intrinsic-size: 120px 120px; }
 .fx-hitem img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; border: 2px solid transparent; border-radius: 9px; opacity: .82; cursor: pointer; }
 .fx-hitem img:hover { opacity: 1; border-color: var(--accent); }
 .fx-hstar { position: absolute; top: 4px; right: 4px; width: 20px; height: 20px; border: 0; border-radius: 50%; background: rgba(0, 0, 0, .55); color: rgba(255, 255, 255, .75); font-size: 11px; line-height: 1; cursor: pointer; opacity: 0; transition: opacity .12s; padding: 0; }
@@ -233,7 +233,8 @@
 .fx-drawer .fx-acc-b { gap: 14px; padding: 4px 14px 16px; }
 .fx-drawer .fx-ebtn { min-width: 34px; height: 34px; border-radius: 8px; font-size: 14px; }
 .fx-drawer .fx-cards { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 10px; }
-.fx-drawer .fx-card { border-radius: 10px; }
+.fx-drawer .fx-card { border-radius: 10px; content-visibility: auto; contain-intrinsic-size: 108px 162px; }
+.fx-cards-more { grid-column: 1 / -1; height: 1px; pointer-events: none; }
 .fx-drawer .fx-lorabar { position: sticky; top: 61px; z-index: 3; flex-wrap: wrap; gap: 8px; padding: 12px 0 8px; background: var(--panel); }
 .fx-drawer .fx-lorabar .fx-search { flex: 1 1 100%; }
 .fx-drawer .fx-lorabar .fx-sort { flex: 1; max-width: none; }

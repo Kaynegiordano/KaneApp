@@ -35,7 +35,7 @@ window.ksNative = {
   },
   forgeStatus: async () => { if (window.holdStatus) await new Promise(resolve => { window.releaseStatus = resolve; }); return { ok: true }; },
   forgeCatalog: async () => ({ ok: true, models: [{ title: 'Studio-model', name: 'Studio-model' }, { title: 'Anima-2.9B.safetensors [abcdef1234]', name: 'Anima-2.9B' }],
-    loras: [{ name: 'test', alias: 'Illustration', weight: 0.7, trigger: 'painted', negative: 'bad lines', rel: 'Art', mtime: 1 }],
+    loras: [{ name: 'test', alias: 'Illustration', weight: 0.7, trigger: 'painted', negative: 'bad lines', rel: 'Art', mtime: 1, preview: new Uint8Array([255, 216, 255, 217]) }, ...(window.extraLoras || [])],
     modules: [], current: { model: 'Studio-model', modules: [] },
     dtype: 'Automatic', samplers: ['Euler', 'KaneDraw'], schedulers: ['Automatic'], scripts: [], styles: [], presets: {}, upscalers: ['Lanczos'],
     kdrawInfo: { version: '2.0', defaults: { spots: 0.8, masses: 0.85, guidance: 1, faces: true, seed2: -1, fusion: 0.5, sketch_strength: 1 } },
@@ -874,6 +874,28 @@ async function scenario() {
     await KS.cmd.openStudioTab('pnginfo');
     assert(!!document.querySelector('.fx-v3-split'), 'Paramètres PNG utilise la mise en page unifiée Studio 3');
     await KS.cmd.openStudioTab('txt2img');
+
+    // Performance LoRA : réutilisation en cache des ObjectURL de vignettes + pagination par lots sur grande bibliothèque
+    window.extraLoras = Array.from({ length: 140 }, (_, idx) => ({ name: 'bulk_' + idx, alias: 'Bulk ' + idx, weight: 1, trigger: '', rel: 'Bulk', mtime: idx + 2, preview: idx === 0 ? new Uint8Array([255, 216, 10, 20, 217]) : null }));
+    await KS.studioApi.reloadCat();
+    const urlBeforeReload = KS.studioApi.cat().loras.find(l => l.name === 'bulk_0').url;
+    assert(urlBeforeReload && urlBeforeReload.startsWith('blob:'), 'La vignette LoRA utilise un ObjectURL');
+    await KS.studioApi.reloadCat();
+    assert(KS.studioApi.cat().loras.find(l => l.name === 'bulk_0').url === urlBeforeReload, 'L’ObjectURL d’une vignette LoRA inchangée est réutilisé sans recréation');
+    KS.prefs.fx.drawer = true; KS.prefs.fx.t2i.open._sub = 'lora'; KS.prefs.fx.lora.q = '';
+    await KS.cmd.openStudioTab('txt2img');
+    const renderedCards = document.querySelectorAll('.fx-drawer .fx-card[data-lora]').length;
+    assert(renderedCards === 80 && !!document.querySelector('.fx-drawer .fx-cards-more'), 'Une grande bibliothèque LoRA (141) est rendue par lots initiaux de 80 cartes avec sentinelle : ' + renderedCards);
+    window.extraLoras = null; KS.prefs.fx.t2i.open._sub = 'generation';
+    await KS.studioApi.reloadCat();
+
+    // Hygiène mémoire sur les références « before » (Kane Detailer) : PNG Blob léger sans retenir de second canvas décodé
+    await KS.cmd.studioGenerate();
+    const detBtn = [...document.querySelectorAll('.fx-output-actions .fx-abtn')].find(b => b.getAttribute('aria-label') === 'Détailler');
+    detBtn.click();
+    await wait(() => KS.studioApi.selected()?.from === 'Kane Detailer');
+    const selAfterKd = KS.studioApi.selected();
+    assert(selAfterKd.before && selAfterKd.before.canvas === null && selAfterKd.before.blob instanceof Blob, 'La référence before garde un Blob PNG léger sans retenir l’ancien canvas pleine résolution');
   }
   return results;
 }

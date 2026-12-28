@@ -64,13 +64,18 @@
       if (!ta._kfRo) {
         ta._kfRo = new ResizeObserver(() => {
           if (!ta.isConnected) { ta._kfRo.disconnect(); ta._kfRo = null; return; }
+          ta._kfStyled = false;
           if (F.open && ta._kfMirror.style.display !== 'none') mirror(ta);
         });
         ta._kfRo.observe(ta);
       }
-      const m = ta._kfMirror, cs = getComputedStyle(ta);
+      const m = ta._kfMirror;
       m.style.display = '';
-      for (const p of ['fontFamily', 'fontSize', 'fontWeight', 'letterSpacing', 'lineHeight', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'wordSpacing']) m.style[p] = cs[p];
+      if (!ta._kfStyled) {
+        const cs = getComputedStyle(ta);
+        for (const p of ['fontFamily', 'fontSize', 'fontWeight', 'letterSpacing', 'lineHeight', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'wordSpacing']) m.style[p] = cs[p];
+        ta._kfStyled = true;
+      }
       Object.assign(m.style, { left: ta.offsetLeft + ta.clientLeft + 'px', top: ta.offsetTop + ta.clientTop + 'px', width: ta.clientWidth + 'px', height: ta.clientHeight + 'px' });
       m.scrollTop = ta.scrollTop;
       return m;
@@ -113,11 +118,15 @@
       F.index = (F.index + d + F.matches.length) % F.matches.length;
       paint(); reveal();
     };
-    // insertText garde l'annulation native (Ctrl+Z) et déclenche « input », donc l'état et les puces suivent
-    const replaceAt = (mt, text) => {
-      mt.ta.focus({ preventScroll: true }); mt.ta.setSelectionRange(mt.start, mt.end);
-      if (!document.execCommand('insertText', false, text)) { mt.ta.value = mt.ta.value.slice(0, mt.start) + text + mt.ta.value.slice(mt.end); mt.ta.dispatchEvent(new Event('input')); }
+    // insertText garde l'annulation native (Ctrl+Z) et déclenche « input » ; setRangeText prend le relais proprement sinon
+    const insertRange = (ta, start, end, text) => {
+      ta.focus({ preventScroll: true }); ta.setSelectionRange(start, end);
+      if (!document.execCommand || !document.execCommand('insertText', false, text)) {
+        ta.setRangeText(text, start, end, 'end');
+        ta.dispatchEvent(new Event('input'));
+      }
     };
+    const replaceAt = (mt, text) => insertRange(mt.ta, mt.start, mt.end, text);
     const replaceOne = () => { const mt = F.matches[F.index]; if (!mt) return; replaceAt(mt, rinput.value); compute(true); reveal(); rinput.focus(); };
     const replaceAll = () => {
       const list = F.matches.slice().sort((a, b) => a.ta === b.ta ? b.start - a.start : 0);   // de la fin vers le début
@@ -191,8 +200,10 @@
       removed += r.removed;
       if (r.text === ta.value) continue;
       changed++;
-      ta.focus({ preventScroll: true }); ta.select();
-      if (!document.execCommand('insertText', false, r.text)) { ta.value = r.text; ta.dispatchEvent(new Event('input')); }
+      if (!document.execCommand || (ta.focus({ preventScroll: true }), ta.select(), !document.execCommand('insertText', false, r.text))) {
+        ta.setRangeText(r.text, 0, ta.value.length, 'end');
+        ta.dispatchEvent(new Event('input'));
+      }
     }
     KS.toast(!changed ? 'Invite déjà propre' : removed ? `Invite nettoyée : ${removed} doublon${removed > 1 ? 's' : ''} retiré${removed > 1 ? 's' : ''} (Ctrl+Z pour annuler)` : 'Invite nettoyée (Ctrl+Z pour annuler)', 'ok', 2600);
   }

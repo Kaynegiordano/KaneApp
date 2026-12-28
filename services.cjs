@@ -391,10 +391,12 @@ module.exports = function services({ getWin, root, engine, managed = () => ({ ac
       return { ok: true, name: r.name || fname };
     } catch (err) { return { ok: false, error: String(err.message || err) }; }
   });
-  // Wallpaper : nouveau projet à partir d'une image
+  // KaneMotion : nouveau projet à partir d'une image ou d'un PSD (décharge Forge avant le pipeline GPU)
   ipcMain.handle('wea-new', async (_e, name, data) => {
     try {
+      await engine.release();
       const r = await post(8780, '/api/nouveau', { nom: String(name || 'Illustration').slice(0, 80), image: 'data:image/png;base64,' + Buffer.from(data).toString('base64') });
+      if (r && r.started) await gpu.acquire(r.dossier || 'nouveau');
       return { ok: true, dossier: r.dossier };
     } catch (err) { return { ok: false, error: String(err.message || err) }; }
   });

@@ -22,6 +22,12 @@ window.ksNative = {
   engineStatus: async () => ({ state: 'ready', url: 'http://127.0.0.1:7862', ours: true }),
   engineStart: async () => ({ state: 'ready', url: 'http://127.0.0.1:7862', ours: true }),
   onEngine() {},
+  onVramReleased(fn) { window.emitVramReleased = fn; },
+  forgeWarm: async () => {
+    if (window.holdWarm) await new Promise(r => { window.releaseWarm = r; });
+    window.warmDoneSeq = (window.callSeq = (window.callSeq || 0) + 1);
+    return { ok: true };
+  },
   forgeStatus: async () => ({ ok: true }),
   forgeCatalog: async () => ({
     ok: true,
@@ -48,6 +54,7 @@ window.ksNative = {
   }),
   forgeSetOptions: async () => ({ ok: true }),
   forgeTxt2img: async (_u, payload) => {
+    window.lastTxtSeq = (window.callSeq = (window.callSeq || 0) + 1);
     window.txtCalls.push(payload);
     const c = document.createElement('canvas'); c.width = 64; c.height = 64;
     const bytes = new Uint8Array(await (await new Promise(r => c.toBlob(r, 'image/png'))).arrayBuffer());
@@ -145,6 +152,37 @@ async function scenario() {
   const enWithGrand = 'masterpiece, best quality, newest, year 2026, 1girl, solo, reclining across broad sunlit golden stone steps of a grand cathedral staircase <lora:ins_3v1l2027:0.3> ins_3v1l2027';
   assert(KS.gen.looksFrench(enWithGrand) === false, 'Une invite anglaise contenant « grand » et des triggers LoRA n’est jamais détectée comme française');
   assert(KS.gen.looksFrench('une petite maison dans la forêt avec des fleurs') === true, 'Une vraie invite française reste détectée si l’utilisateur réactive la traduction');
+
+  // 8. Accélération DiT (First-Block Cache) : désactivée par défaut, injectée dans override_settings si > 0
+  st.sampler_name = 'Euler';
+  assert(String(KS.prefs.fx.fbcache) === '0', 'Accélération DiT désactivée par défaut (qualité max)');
+  await KS.cmd.studioGenerate();
+  assert(!('anima_fbcache_threshold' in (window.txtCalls.at(-1).override_settings || {})), 'Par défaut, anima_fbcache_threshold n’est pas injecté dans override_settings');
+  await KS.cmd.openStudioTab('settings');
+  const fbcSel = [...document.querySelectorAll('#studio select')].find(s => [...s.options].some(o => /First-Block Cache|Turbo/.test(o.textContent)));
+  assert(!!fbcSel, 'Sélecteur Accélération DiT présent dans Réglages');
+  fbcSel.value = '0.06'; fbcSel.dispatchEvent(new Event('change'));
+  await KS.cmd.openStudioTab('txt2img');
+  await KS.cmd.studioGenerate();
+  assert(window.txtCalls.at(-1).override_settings.anima_fbcache_threshold === 0.06, 'Mode Équilibré injecte anima_fbcache_threshold = 0.06');
+  KS.prefs.fx.fbcache = '0.1';
+  await KS.cmd.studioGenerate();
+  assert(window.txtCalls.at(-1).override_settings.anima_fbcache_threshold === 0.1, 'Mode Turbo injecte anima_fbcache_threshold = 0.1');
+  KS.prefs.fx.fbcache = '0';
+
+  // 9. Course warm() vs Générer : Générer attend proprement la fin du préchauffage en cours
+  window.emitVramReleased?.();
+  window.holdWarm = true;
+  const warming = KS.studioApi.warm();
+  await wait(() => typeof window.releaseWarm === 'function', 'warm started');
+  const nBeforeWarm = window.txtCalls.length;
+  const genDuringWarm = KS.cmd.studioGenerate();
+  await new Promise(r => setTimeout(r, 40));
+  assert(window.txtCalls.length === nBeforeWarm, 'txt2img n’entre pas en collision pendant que warm() tourne');
+  window.holdWarm = false;
+  const rel = window.releaseWarm; window.releaseWarm = null; rel();
+  await Promise.all([warming, genDuringWarm]);
+  assert(window.txtCalls.length === nBeforeWarm + 1 && window.warmDoneSeq < window.lastTxtSeq, 'Générer démarre aussitôt après la fin de warm()');
 
   return results;
 }

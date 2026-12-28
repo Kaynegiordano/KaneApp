@@ -10,7 +10,7 @@ const root = process.env.KANEVAS_TEST_ROOT || path.join(__dirname, '..');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kanevas-suite-'));
 app.setPath('userData', path.join(tmp, 'profile'));
 const kc = require(path.join(root, 'kaneclip-host.cjs')); kc.registerScheme();
-let win, store, servers = [], errors = [], updates = 0, gpuReleases = 0, animationRunning = false, animationPosts = 0, activeDossier = null;
+let win, store, servers = [], errors = [], updates = 0, gpuReleases = 0, animationRunning = false, animationPosts = 0, settingsSaves = 0, activeDossier = null;
 const projects = path.join(tmp, 'output', 'animation'); fs.mkdirSync(projects, {recursive:true});
 fs.mkdirSync(path.join(projects, '_exports'), { recursive: true });
 fs.writeFileSync(path.join(projects, '_exports', 'kanemotion_demo.mp4'), Buffer.from('mp4-demo'));
@@ -169,7 +169,13 @@ app.whenReady().then(async () => {
       if (req.url === '/api/projets') return json(res, fs.readdirSync(projects).filter(d => !d.startsWith('_')).map(dossier => ({ dossier, titre: dossier, anime: false })));
       if (req.url === '/api/status') return json(res, { running: animationRunning, step: animationRunning ? 'Rendu IA…' : 'Prêt', dossier: activeDossier || 'Animation-test' });
       if (req.url === '/api/vram/free' && req.method === 'POST') { req.resume(); return json(res, { ok: true }); }
-      if (/^\/api\/(upload|hair\/auto|bg-flow\/auto|bones\/auto|rig|inpaint\/forge|layers\/(detach|preview)|normals\/rebuild|video\/start)$/.test(req.url) && req.method === 'POST') {
+      if (req.url === '/api/project/settings' && req.method === 'POST') {
+        req.resume();
+        await new Promise(r => setTimeout(r, 120));
+        settingsSaves++;
+        return json(res, { ok: true, dossier: activeDossier || 'Animation-test' });
+      }
+      if (/^\/api\/(upload|reload-psd-kaneapp|hair\/auto|bg-flow\/auto|bones\/auto|rig|inpaint\/forge|layers\/(detach|preview|import-png|replace-core|import-pack|[^/]+\/mask)|normals\/rebuild|video\/start)$/.test(req.url) && req.method === 'POST') {
         req.resume(); animationPosts++;
         animationRunning = true;
         setTimeout(() => { animationRunning = false; }, 350);
@@ -224,20 +230,104 @@ app.whenReady().then(async () => {
     for (const line of result.results) console.log('OK ' + line);
     const animationFrame = win.webContents.mainFrame.frames.find(f => f.url.startsWith('http://127.0.0.1:8780/'));
     assert(animationFrame, 'Cadre KaneMotion présent');
+    // KaneMotion v1.1.0 : auto-save léger (/api/project/settings) sans verrou GPU + attente lors de flush
+    const releasesBeforeSave = gpuReleases;
+    await animationFrame.executeJavaScript('window.__pendingSave = fetch("/api/project/settings", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({settings:{shine:0.35,bgBokeh:0.2}})}); true');
+    await win.webContents.executeJavaScript('KS.ws.request("wallpaper", "flush")');
+    assert.equal(settingsSaves, 1, 'flush attend la fin des auto-saves /api/project/settings en vol');
+    assert.equal(gpuReleases, releasesBeforeSave, '/api/project/settings ne déclenche pas de déchargement VRAM');
+    assert(!(await win.webContents.executeJavaScript('KS.animationBusy')));
     const postRes = await animationFrame.executeJavaScript('fetch("/api/hair/auto", {method:"POST",body:"{}"}).then(r=>r.json())');
     assert(postRes.ok);
-    assert(gpuReleases >= 1, 'Forge déchargé avant POST GPU lourd KaneMotion');
+    assert(gpuReleases > releasesBeforeSave, 'Forge déchargé avant POST GPU lourd KaneMotion');
     assert(await win.webContents.executeJavaScript('KS.animationBusy'), 'Verrou animationBusy actif pendant le POST KaneMotion');
     assert.equal(await win.webContents.executeJavaScript('KS.gen.forge(true)'), null);
     const end = Date.now() + 8000;
     while (await win.webContents.executeJavaScript('KS.animationBusy') && Date.now() < end) await new Promise(r => setTimeout(r, 100));
     assert(!(await win.webContents.executeJavaScript('KS.animationBusy')), 'Verrou animationBusy relâché après /api/status running === false');
     assert.equal(animationPosts, 1);
+    // KaneMotion v1.1.0 : route GPU de retouche de masque de calque détaché (/api/layers/<id>/mask)
+    const releasesBeforeMask = gpuReleases;
+    const maskRes = await animationFrame.executeJavaScript('fetch("/api/layers/layer_1/mask", {method:"POST",body:"{}"}).then(r=>r.json())');
+    assert(maskRes.ok && gpuReleases > releasesBeforeMask);
+    const endMask = Date.now() + 8000;
+    while (await win.webContents.executeJavaScript('KS.animationBusy') && Date.now() < endMask) await new Promise(r => setTimeout(r, 100));
+    assert.equal(animationPosts, 2);
     const invalid = await win.webContents.executeJavaScript('KS.native.animationRun("../outside", "animer", {})');
-    assert(!invalid.ok && animationPosts === 1);
+    assert(!invalid.ok && animationPosts === 2);
     assert.equal(await win.webContents.executeJavaScript('typeof window.kane?.studioHistory'), 'function');
     assert.equal(await win.webContents.executeJavaScript('typeof KS.native?.studioHistory'), 'function');
-    console.log('OK Pont KaneMotion, verrou VRAM bidirectionnel (acquire + poll /api/status), animateFromStudio et studioHistory');
+    // Vérification unitaire des caches mémoire main.js (studio-history PNG chunks + vignettes LoRA + garde d'écriture forge-catalog)
+    {
+      const vm = require('node:vm');
+      const zlib = require('node:zlib');
+      const mainSrc = fs.readFileSync(path.join(root, 'main.js'), 'utf8');
+      assert(mainSrc.includes('if (serialized !== lastCatalogJson)'), 'forge-catalog évite de réécrire forge-catalog-cache.json inchangé');
+      const lruStart = mainSrc.indexOf('const LORA_CACHE_LIMIT =');
+      const lruEnd = mainSrc.indexOf('const catalogHandler =');
+      const histStart = mainSrc.indexOf('const STUDIO_HISTORY_CACHE_MAX =');
+      const histEnd = mainSrc.indexOf("ipcMain.handle('studio-history'");
+      assert(lruStart > 0 && lruEnd > lruStart && histStart > 0 && histEnd > histStart);
+      let openCalls = 0, thumbLoads = 0;
+      const fsMock = {
+        ...fs,
+        readdirSync: d => fs.readdirSync(d),
+        statSync: p => fs.statSync(p),
+        promises: {
+          ...fs.promises,
+          open: async (...a) => { openCalls++; return fs.promises.open(...a); },
+        },
+      };
+      const niMock = {
+        createFromPath: p => { thumbLoads++; return nativeImage.createFromPath(p); },
+      };
+      const ctx = { fs: fsMock, path, Buffer, Map, nativeImage: niMock, require };
+      vm.runInNewContext(mainSrc.slice(lruStart, lruEnd) + '\n' + mainSrc.slice(histStart, histEnd) + '\nglobalThis.__exports={readPngParametersLight,makeSidecarLookup,cachedThumb};', ctx);
+      const { readPngParametersLight, makeSidecarLookup, cachedThumb } = ctx.__exports;
+      // Construire un PNG valide contenant un chunk tEXt parameters et un autre avec zTXt parameters
+      const rawPng = nativeImage.createFromBitmap(Buffer.alloc(16 * 16 * 4, 200), { width: 16, height: 16 }).toPNG();
+      const crcTable = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1); t[n] = c >>> 0; } return t; })();
+      const crc32 = buf => { let c = 0xffffffff; for (let i = 0; i < buf.length; i++) c = crcTable[(c ^ buf[i]) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+      const makeChunk = (type, data) => {
+        const len = Buffer.alloc(4); len.writeUInt32BE(data.length, 0);
+        const tb = Buffer.from(type, 'latin1');
+        const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(Buffer.concat([tb, data])), 0);
+        return Buffer.concat([len, tb, data, crc]);
+      };
+      const injectBeforeIdat = (png, chunk) => {
+        const idat = png.indexOf(Buffer.from('IDAT', 'latin1')) - 4;
+        return Buffer.concat([png.subarray(0, idat), chunk, png.subarray(idat)]);
+      };
+      const pngDir = path.join(tmp, 'hist-cache-test'); fs.mkdirSync(pngDir, { recursive: true });
+      const p1 = path.join(pngDir, '001.png');
+      fs.writeFileSync(p1, injectBeforeIdat(rawPng, makeChunk('tEXt', Buffer.from('parameters\x001girl, sunset, Steps: 28', 'utf8'))));
+      const st1 = fs.statSync(p1);
+      const m1 = await readPngParametersLight(p1, '001.png', 'txt2img', st1.mtimeMs, st1.size);
+      assert(m1.info.includes('1girl, sunset') && openCalls === 1);
+      const m1Cached = await readPngParametersLight(p1, '001.png', 'txt2img', st1.mtimeMs, st1.size);
+      assert.equal(openCalls, 1, 'studio-history réutilise le cache RAM sans rouvrir le PNG inchangé');
+      assert.equal(m1Cached.info, m1.info);
+      const m1Changed = await readPngParametersLight(p1, '001.png', 'txt2img', st1.mtimeMs + 1, st1.size);
+      assert.equal(openCalls, 2, 'studio-history invalide proprement l’entrée si mtimeMs/size change');
+      assert.equal(m1Changed.info, m1.info);
+      const p2 = path.join(pngDir, '002.png');
+      fs.writeFileSync(p2, injectBeforeIdat(rawPng, makeChunk('zTXt', Buffer.concat([Buffer.from('parameters\x00\x00', 'latin1'), zlib.deflateSync(Buffer.from('cyberpunk city, Seed: 42', 'utf8'))]))));
+      const st2 = fs.statSync(p2);
+      const m2 = await readPngParametersLight(p2, '002.png', 'txt2img', st2.mtimeMs, st2.size);
+      assert(m2.info.includes('cyberpunk city'), 'studio-history décode aussi les chunks PNG zTXt compressés');
+      // Test cache vignettes LoRA (mtimeMs + size + base64 pré-calculé)
+      const loraFile = path.join(pngDir, 'style_anima.safetensors');
+      fs.writeFileSync(loraFile, Buffer.from('stub'));
+      fs.writeFileSync(path.join(pngDir, 'style_anima.preview.png'), rawPng);
+      const find1 = makeSidecarLookup();
+      const t1 = cachedThumb(find1, loraFile, 128);
+      assert(t1 && t1.jpg.byteLength > 0 && t1.b64.length > 0 && thumbLoads === 1);
+      const find2 = makeSidecarLookup();
+      const t2 = cachedThumb(find2, loraFile, 128);
+      assert.equal(thumbLoads, 1, 'cachedThumb évite de relire/redimensionner une vignette LoRA inchangée');
+      assert.equal(t2.b64, t1.b64);
+    }
+    console.log('OK Pont KaneMotion v1.1.0 (auto-save / flush + routes GPU), verrou VRAM bidirectionnel et caches mémoire studio-history / forge-catalog');
     const palettes = await win.webContents.executeJavaScript('(async()=>{const out={};for(const id of ["wallpaper","video","comfyui"]){const theme=KS.suite.theme(id);await KS.ws.request(id,"theme",theme);out[id]=theme.colors["--accent"];}return out;})()');
     for (const [id, url] of [['wallpaper', '127.0.0.1:8780'], ['video', '/kaneclip/app/'], ['comfyui', '127.0.0.1:8188']]) {
       const frame = win.webContents.mainFrame.frames.find(f => decodeURIComponent(f.url).replace(/\\/g, '/').includes(url));

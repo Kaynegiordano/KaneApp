@@ -547,14 +547,60 @@ ipcMain.handle('forge-txt2img', forgeHandler(async (base, payload, firstpass) =>
 
 // Catalogue pour le panneau IA (« mini Forge ») : modèles, VAE / encodeurs, échantillonneurs, LoRA avec
 // leurs aperçus et fiches (.png / .json posés à côté par Forge), préréglages d'échantillonnage de Forge.
-const loraPreview = new Map();       // chemin → { t, jpg }
+const LORA_CACHE_LIMIT = 4000;
+const loraPreview = new Map();       // "chemin:largeur" → { mtime, size, jpg, b64 }
+const loraJsonCache = new Map();     // chemin.json → { mtime, size, meta }
 const loraPaths = new Map();         // nom du LoRA → fichier (vu au dernier catalogue)
-function sidecar(file, exts) {
-  const stem = file.replace(/\.[^.\\/]+$/, '');
-  for (const e of exts) { const q = stem + e; if (fs.existsSync(q)) return q; }
-  return null;
+let lastForgeDirsJson = '';
+let lastCatalogJson = null;
+function lruGet(map, key) {
+  const v = map.get(key);
+  if (v !== undefined) { map.delete(key); map.set(key, v); }
+  return v;
+}
+function lruSet(map, key, val, max = LORA_CACHE_LIMIT) {
+  if (map.has(key)) map.delete(key);
+  map.set(key, val);
+  while (map.size > max) map.delete(map.keys().next().value);
+}
+function makeSidecarLookup() {
+  const dirs = new Map();
+  return (file, exts) => {
+    if (!file) return null;
+    const dir = path.dirname(file);
+    let listing = dirs.get(dir);
+    if (!listing) {
+      listing = new Map();
+      try { for (const name of fs.readdirSync(dir)) listing.set(name.toLowerCase(), name); } catch { /* dossier absent */ }
+      dirs.set(dir, listing);
+    }
+    if (!listing.size) return null;
+    const baseStem = path.basename(file).replace(/\.[^.\\/]+$/, '').toLowerCase();
+    for (const e of exts) {
+      const actual = listing.get(baseStem + e.toLowerCase());
+      if (actual) return path.join(dir, actual);
+    }
+    return null;
+  };
+}
+function cachedThumb(findSidecar, file, width) {
+  try {
+    const img = findSidecar(file, ['.preview.png', '.png', '.preview.jpg', '.jpg', '.jpeg', '.webp']);
+    if (!img) return null;
+    const st = fs.statSync(img);
+    const key = img + ':' + width;
+    const c = lruGet(loraPreview, key);
+    if (c && c.mtime === st.mtimeMs && c.size === st.size) return c;
+    const ni = nativeImage.createFromPath(img);
+    if (ni.isEmpty()) return null;
+    const jpegBuf = ni.resize({ width, quality: 'good' }).toJPEG(80);
+    const entry = { mtime: st.mtimeMs, size: st.size, jpg: new Uint8Array(jpegBuf), b64: jpegBuf.toString('base64') };
+    lruSet(loraPreview, key, entry);
+    return entry;
+  } catch { return null; }
 }
 const catalogHandler = forgeHandler(async base => {
+  const findSidecar = makeSidecarLookup();
   const [models, modules, samplers, schedulers, loras, opt, flags] = await Promise.all([
     forgeCall(base, '/sdapi/v1/sd-models', null, 8000), forgeCall(base, '/sdapi/v1/sd-modules', null, 8000).catch(() => []),
     forgeCall(base, '/sdapi/v1/samplers', null, 8000), forgeCall(base, '/sdapi/v1/schedulers', null, 8000).catch(() => []),
@@ -563,6 +609,7 @@ const catalogHandler = forgeHandler(async base => {
   ]);
   const kind = f => /[\\/]vae[\\/]/i.test(f) || /vae/i.test(path.basename(f)) ? 'vae' : /[\\/](text_encoder|clip)[\\/]/i.test(f) ? 'te' : 'other';
   const outLoras = [];
+  const previewB64 = new WeakMap();
   const loraRoot = (() => {
     const dirsOf = (loras || []).map(l => path.dirname(String(l.path || '')));
     if (flags && flags.lora_dir && dirsOf.every(d => insideDir(flags.lora_dir, path.join(d, 'x')))) return path.resolve(flags.lora_dir);
@@ -574,25 +621,27 @@ const catalogHandler = forgeHandler(async base => {
     let trigger = '', weight = 1, preview = null, negative = '', description = '', notes = '', sdVersion = 'Unknown';
     loraPaths.set(l.name, l.path);
     try {
-      const j = sidecar(l.path, ['.json']);
+      const j = findSidecar(l.path, ['.json']);
       if (j) {
-        const m = JSON.parse(fs.readFileSync(j, 'utf8'));
-        trigger = String(m['activation text'] || '').trim(); weight = +m['preferred weight'] || 1;
-        negative = String(m['negative text'] || ''); description = String(m.description || ''); notes = String(m.notes || ''); sdVersion = String(m['sd version'] || 'Unknown');
+        const st = fs.statSync(j);
+        let m = lruGet(loraJsonCache, j);
+        if (!m || m.mtime !== st.mtimeMs || m.size !== st.size) {
+          m = { mtime: st.mtimeMs, size: st.size, meta: JSON.parse(fs.readFileSync(j, 'utf8')) };
+          lruSet(loraJsonCache, j, m);
+        }
+        const meta = m.meta;
+        trigger = String(meta['activation text'] || '').trim(); weight = +meta['preferred weight'] || 1;
+        negative = String(meta['negative text'] || ''); description = String(meta.description || ''); notes = String(meta.notes || ''); sdVersion = String(meta['sd version'] || 'Unknown');
       }
     } catch { /* fiche illisible */ }
-    try {
-      const img = sidecar(l.path, ['.preview.png', '.png', '.preview.jpg', '.jpg', '.jpeg', '.webp']);
-      if (img) {
-        const t = fs.statSync(img).mtimeMs, c = loraPreview.get(img);
-        if (c && c.t === t) preview = c.jpg;
-        else { const ni = nativeImage.createFromPath(img); if (!ni.isEmpty()) { preview = new Uint8Array(ni.resize({ width: 128, quality: 'good' }).toJPEG(80)); loraPreview.set(img, { t, jpg: preview }); } }
-      }
-    } catch { /* pas d'aperçu */ }
+    const pv = cachedThumb(findSidecar, l.path, 128);
+    if (pv) preview = pv.jpg;
     const md = l.metadata || {};
     let rel = '', mtime = 0;
     try { rel = loraRoot ? path.relative(loraRoot, path.dirname(l.path)) : ''; mtime = fs.statSync(l.path).mtimeMs; } catch { /* fichier disparu */ }
-    outLoras.push({ name: l.name, alias: l.alias, folder: path.basename(path.dirname(l.path)), rel, mtime, base: md.ss_base_model_version || '', trigger, weight, preview, negative, description, notes, sdVersion });
+    const item = { name: l.name, alias: l.alias, folder: path.basename(path.dirname(l.path)), rel, mtime, base: md.ss_base_model_version || '', trigger, weight, preview, negative, description, notes, sdVersion };
+    if (pv) previewB64.set(item, pv.b64);
+    outLoras.push(item);
   }
   let presets = {};
   try { if (flags && flags.data_dir) presets = JSON.parse(fs.readFileSync(path.join(flags.data_dir, 'style_presets.json'), 'utf8')); } catch { /* aucun */ }
@@ -604,15 +653,6 @@ const catalogHandler = forgeHandler(async base => {
   try { kmdInfo = await forgeCall(base, '/kane-multidiffusion/v1/info', null, 8000); } catch { /* extension absente */ }
   let upscalers = [];
   try { upscalers = ((await forgeCall(base, '/sdapi/v1/upscalers', null, 8000)) || []).map(u => u.name).filter(n => n && n !== 'None'); } catch { /* rien */ }
-  const thumb = file => {
-    try {
-      const img = sidecar(file, ['.preview.png', '.png', '.preview.jpg', '.jpg', '.jpeg', '.webp']); if (!img) return null;
-      const t = fs.statSync(img).mtimeMs, c = loraPreview.get(img);
-      if (c && c.t === t) return c.jpg;
-      const ni = nativeImage.createFromPath(img); if (ni.isEmpty()) return null;
-      const jpg = new Uint8Array(ni.resize({ width: 160, quality: 'good' }).toJPEG(80)); loraPreview.set(img, { t, jpg }); return jpg;
-    } catch { return null; }
-  };
   const [styles, scriptInfo, latent] = await Promise.all([
     forgeCall(base, '/sdapi/v1/prompt-styles', null, 8000).catch(() => []),
     forgeCall(base, '/sdapi/v1/script-info', null, 8000).catch(() => []),
@@ -634,14 +674,28 @@ const catalogHandler = forgeHandler(async base => {
   const owned = managedRuntime.read();
   const dirs = owned.active ? { data: owned.components.studio.directory, models: owned.models, lora: path.join(owned.models, 'Lora') }
     : { data: flags.data_dir || '', models: flags.model_ref || '', lora: flags.lora_dir || '' };
-  if (dirs.data) { forgeDirs = dirs; try { fs.writeFileSync(path.join(app.getPath('userData'), 'forge-dirs.json'), JSON.stringify(dirs)); } catch { /* rien */ } }
+  if (dirs.data) {
+    forgeDirs = dirs;
+    const dirsJson = JSON.stringify(dirs);
+    if (dirsJson !== lastForgeDirsJson) {
+      lastForgeDirsJson = dirsJson;
+      try { fs.writeFileSync(path.join(app.getPath('userData'), 'forge-dirs.json'), dirsJson); } catch { /* rien */ }
+    }
+  }
   const hiddenSamplers = new Set((Array.isArray(opt.hide_samplers) ? opt.hide_samplers : []).map(x => String(x || '').toLowerCase()));
   const allSamplers = (samplers || []).filter(x => x && x.name).map(x => ({ name: x.name, aliases: Array.isArray(x.aliases) ? x.aliases : [] }));
   const visibleSamplers = allSamplers.filter(x => !hiddenSamplers.has(x.name.toLowerCase()));
   const schedulerMeta = (schedulers || []).filter(x => x && (x.label || x.name)).map(x => ({ name: x.name || x.label, label: x.label || x.name, aliases: Array.isArray(x.aliases) ? x.aliases : [] }));
+  const outModels = (models || []).map(m => {
+    const pv = cachedThumb(findSidecar, m.filename, 160);
+    const item = { title: m.title, name: m.model_name, file: m.filename, preview: pv ? pv.jpg : null };
+    if (pv) previewB64.set(item, pv.b64);
+    return item;
+  });
+  Object.defineProperty(outLoras, '_b64', { value: previewB64 });
   return {
     kdInfo, kdrawInfo, kmdInfo, upscalers, dirs,
-    models: (models || []).map(m => ({ title: m.title, name: m.model_name, file: m.filename, preview: thumb(m.filename) })),
+    models: outModels,
     styles: (styles || []).map(x => ({ name: x.name, prompt: x.prompt || '', negative: x.negative_prompt || '' })),
     scripts, latent: (latent || []).map(x => x.name).filter(Boolean), defaults,
     dtype: opt.forge_unet_storage_dtype || 'Automatic', resStep: +opt.res_step || 64, defaultWeight: +opt.extra_networks_default_multiplier || 1,
@@ -659,9 +713,24 @@ ipcMain.handle('forge-catalog', async (e, base) => {
   const r = await catalogHandler(e, base);
   if (r && r.ok) {
     try {
-      const copy = { ...r, loras: r.loras.map(l => ({ ...l, preview: l.preview ? Buffer.from(l.preview).toString('base64') : null })), models: r.models.map(m => ({ ...m, preview: m.preview ? Buffer.from(m.preview).toString('base64') : null })) };
+      const b64Map = r.loras?._b64;
+      const toB64 = x => ({ ...x, preview: x.preview ? (b64Map?.get(x) || Buffer.from(x.preview).toString('base64')) : null });
+      const copy = { ...r, loras: r.loras.map(toB64), models: r.models.map(toB64) };
       delete copy.ok;
-      fs.promises.writeFile(catalogCacheFile(), JSON.stringify({ v: 1, t: Date.now(), catalog: copy })).catch(() => {});
+      const serialized = JSON.stringify(copy);
+      if (lastCatalogJson === null) {
+        try {
+          const prev = JSON.parse(await fs.promises.readFile(catalogCacheFile(), 'utf8'));
+          if (prev?.v === 1 && prev.catalog) lastCatalogJson = JSON.stringify(prev.catalog);
+        } catch { lastCatalogJson = ''; }
+      }
+      if (serialized !== lastCatalogJson) {
+        lastCatalogJson = serialized;
+        const cachePath = catalogCacheFile(), tmpPath = cachePath + '.tmp';
+        fs.promises.writeFile(tmpPath, '{"v":1,"t":' + Date.now() + ',"catalog":' + serialized + '}')
+          .then(() => fs.promises.rename(tmpPath, cachePath))
+          .catch(() => {});
+      }
     } catch { /* cache facultatif */ }
   }
   return r;
@@ -670,6 +739,7 @@ ipcMain.handle('forge-catalog-cache', () => {
   try {
     const j = JSON.parse(fs.readFileSync(catalogCacheFile(), 'utf8'));
     if (j.v !== 1 || !j.catalog) return { ok: false };
+    if (lastCatalogJson === null) { try { lastCatalogJson = JSON.stringify(j.catalog); } catch { /* rien */ } }
     const c = j.catalog, dec = x => ({ ...x, preview: x.preview ? new Uint8Array(Buffer.from(x.preview, 'base64')) : null });
     return { ok: true, t: j.t, ...c, loras: c.loras.map(dec), models: c.models.map(dec) };
   } catch { return { ok: false }; }
@@ -812,15 +882,17 @@ ipcMain.handle('studio-reveal', async (_e, q = {}) => {
   return { ok: false, folder };
 });
 // Historique disque du Studio IA : PNG récents sous output/studio/{txt2img,img2img,inpaint}, triés par mtime décroissant.
-const pngInfoCache = new Map();
-async function readPngParametersLight(filePath, mtimeMs) {
-  const key = filePath + ':' + mtimeMs;
-  if (pngInfoCache.has(key)) return pngInfoCache.get(key);
+// Cache LRU persistant en session indexé par chemin et validé sur (mtimeMs, size), borné à 2 000 entrées.
+const STUDIO_HISTORY_CACHE_MAX = 2000;
+const pngInfoCache = new Map(); // filePath → { mtime, size, info, hay }
+async function readPngParametersLight(filePath, name, folder, mtimeMs, size) {
+  const cached = lruGet(pngInfoCache, filePath);
+  if (cached && cached.mtime === mtimeMs && cached.size === size) return cached;
   let info = '';
   let fh;
   try {
     fh = await fs.promises.open(filePath, 'r');
-    const buf = Buffer.alloc(65536);
+    const buf = Buffer.allocUnsafe(Math.min(65536, Math.max(64, size)));
     const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
     if (bytesRead > 24 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
       let off = 8;
@@ -832,9 +904,28 @@ async function readPngParametersLight(filePath, mtimeMs) {
         if (dataEnd > bytesRead) break;
         if (type === 'tEXt') {
           const nul = buf.indexOf(0, dataStart);
-          if (nul > dataStart && nul < dataEnd) {
-            const kw = buf.toString('latin1', dataStart, nul);
-            if (kw === 'parameters') { info = buf.toString('utf8', nul + 1, dataEnd); break; }
+          if (nul > dataStart && nul < dataEnd && buf.toString('latin1', dataStart, nul) === 'parameters') {
+            info = buf.toString('utf8', nul + 1, dataEnd);
+            break;
+          }
+        } else if (type === 'zTXt') {
+          const nul = buf.indexOf(0, dataStart);
+          if (nul > dataStart && nul + 2 < dataEnd && buf.toString('latin1', dataStart, nul) === 'parameters' && buf[nul + 1] === 0) {
+            try { info = require('node:zlib').inflateSync(buf.subarray(nul + 2, dataEnd)).toString('utf8'); break; } catch { /* chunk tronqué */ }
+          }
+        } else if (type === 'iTXt') {
+          const nul = buf.indexOf(0, dataStart);
+          if (nul > dataStart && nul + 3 <= dataEnd && buf.toString('latin1', dataStart, nul) === 'parameters') {
+            const compFlag = buf[nul + 1];
+            let p = nul + 3;
+            const langEnd = buf.indexOf(0, p);
+            if (langEnd >= p && langEnd < dataEnd) {
+              const transEnd = buf.indexOf(0, langEnd + 1);
+              if (transEnd >= langEnd + 1 && transEnd < dataEnd) {
+                const raw = buf.subarray(transEnd + 1, dataEnd);
+                try { info = (compFlag ? require('node:zlib').inflateSync(raw) : raw).toString('utf8'); break; } catch { /* chunk tronqué */ }
+              }
+            }
           }
         }
         off = dataEnd + 4;
@@ -842,9 +933,9 @@ async function readPngParametersLight(filePath, mtimeMs) {
     }
   } catch { /* métadonnées facultatives */ }
   finally { if (fh) await fh.close().catch(() => {}); }
-  if (pngInfoCache.size > 2000) pngInfoCache.clear();
-  pngInfoCache.set(key, info);
-  return info;
+  const entry = { mtime: mtimeMs, size, info, hay: (name + ' ' + folder + ' ' + filePath + ' ' + info).toLowerCase() };
+  lruSet(pngInfoCache, filePath, entry, STUDIO_HISTORY_CACHE_MAX);
+  return entry;
 }
 ipcMain.handle('studio-history', async (_e, opts = {}) => {
   try {
@@ -852,44 +943,44 @@ ipcMain.handle('studio-history', async (_e, opts = {}) => {
     const q = String(opts?.query || '').trim().toLowerCase();
     const root = outputPaths.directory('studio');
     const folders = ['txt2img', 'img2img', 'inpaint'];
-    const found = [];
-    for (const folder of folders) {
+    const dirJobs = [];
+    await Promise.all(folders.map(async folder => {
       const base = path.join(root, folder);
       let entries;
-      try { entries = await fs.promises.readdir(base, { withFileTypes: true }); } catch { continue; }
-      const dirs = [base];
+      try { entries = await fs.promises.readdir(base, { withFileTypes: true }); } catch { return; }
+      dirJobs.push({ folder, dir: base, directFiles: entries.filter(e => e.isFile()) });
       for (const e of entries) {
-        if (e.isDirectory() && !e.name.startsWith('.')) dirs.push(path.join(base, e.name));
+        if (e.isDirectory() && !e.name.startsWith('.')) dirJobs.push({ folder, dir: path.join(base, e.name), directFiles: null });
       }
-      for (const dir of dirs) {
-        let files;
-        try { files = await fs.promises.readdir(dir, { withFileTypes: true }); } catch { continue; }
-        for (const f of files) {
-          if (!f.isFile() || !/\.png$/i.test(f.name) || f.name.startsWith('.')) continue;
-          const full = path.join(dir, f.name);
-          const st = await fs.promises.stat(full).catch(() => null);
-          if (!st || !st.isFile()) continue;
-          found.push({
-            path: full,
-            name: f.name,
-            folder,
-            mtime: st.mtimeMs,
-            size: st.size,
-            url: 'kcm://f/' + encodeURIComponent(full),
-          });
-        }
+    }));
+    const foundChunks = await Promise.all(dirJobs.map(async ({ folder, dir, directFiles }) => {
+      let files = directFiles;
+      if (!files) {
+        try { files = (await fs.promises.readdir(dir, { withFileTypes: true })).filter(e => e.isFile()); } catch { return []; }
       }
-    }
+      const pngs = files.filter(f => /\.png$/i.test(f.name) && !f.name.startsWith('.'));
+      const stats = await Promise.all(pngs.map(async f => {
+        const full = path.join(dir, f.name);
+        const st = await fs.promises.stat(full).catch(() => null);
+        return st && st.isFile() ? {
+          path: full,
+          name: f.name,
+          folder,
+          mtime: st.mtimeMs,
+          size: st.size,
+          url: 'kcm://f/' + encodeURIComponent(full),
+        } : null;
+      }));
+      return stats.filter(Boolean);
+    }));
+    const found = foundChunks.flat();
     found.sort((a, b) => b.mtime - a.mtime);
     const out = [];
     for (const item of found) {
       if (out.length >= limit) break;
-      const info = await readPngParametersLight(item.path, item.mtime);
-      if (q) {
-        const hay = (item.name + ' ' + item.folder + ' ' + item.path + ' ' + info).toLowerCase();
-        if (!hay.includes(q)) continue;
-      }
-      out.push({ ...item, info });
+      const meta = await readPngParametersLight(item.path, item.name, item.folder, item.mtime, item.size);
+      if (q && !meta.hay.includes(q)) continue;
+      out.push({ ...item, info: meta.info });
     }
     return { ok: true, items: out, root };
   } catch (err) {

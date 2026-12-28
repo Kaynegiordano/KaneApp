@@ -4,6 +4,7 @@ module.exports = function installSuiteBridge(kind) {
   window.__kanevasSuite = true;
   const send = data => window.parent.postMessage({ kv: 'suite-event', kind, ...data }, '*');
   let comfy = null, last = '', running = false;
+  const inFlightSaves = new Set();
   if (kind === 'animation') {
     const fetchOriginal = window.fetch.bind(window), pending = new Map();
     window.addEventListener('message', e => {
@@ -28,15 +29,35 @@ module.exports = function installSuiteBridge(kind) {
       if (!response.ok) throw new Error(response.error);
       return response;
     };
-    const HEAVY_GPU_POST = /^\/api\/(upload|inpaint\/forge|export-puppet-scene|layers\/(detach|preview)|hair\/auto|bg-flow\/auto|bones\/auto|rig|normals\/rebuild|video\/start)$/;
+    const HEAVY_GPU_POST = /^\/api\/(upload|inpaint\/forge|export-puppet-scene|reload-psd-kaneapp|layers\/(detach|preview|import-png|replace-core|import-pack|[^/]+\/mask)|hair\/auto|bg-flow\/auto|bones\/auto|rig|normals\/rebuild|video\/start)$/;
+    const LIGHT_SAVE_ROUTE = /^\/api\/(project\/settings|mask\/[^/]+|layers\/[^/]+)$/;
     window.fetch = async (input, init) => {
       const url = new URL(typeof input === 'string' || input instanceof URL ? input : input.url, location.href);
       const method = (init?.method || (input instanceof Request ? input.method : 'GET') || 'GET').toUpperCase();
-      // KaneMotion : acquérir le verrou GPU (décharge Forge + passe animationBusy = true + suit /api/status) avant les POST GPU lourds
-      if (url.origin === location.origin && method === 'POST' && HEAVY_GPU_POST.test(url.pathname)) {
-        const acq = await request('animation-gpu-acquire', { route: url.pathname }, 65000);
-        if (!acq.ok) {
-          return new Response(JSON.stringify({ error: acq.error || 'Studio IA occupé' }), { status: 409, headers: { 'Content-Type': 'application/json' } });
+      if (url.origin === location.origin) {
+        // KaneMotion v1.1.0 : suivi des auto-saves légers (/api/project/settings, masques, propriétés de calques) sans verrou GPU
+        if ((method === 'POST' || method === 'PATCH') && LIGHT_SAVE_ROUTE.test(url.pathname) && !HEAVY_GPU_POST.test(url.pathname)) {
+          const p = fetchOriginal(input, init);
+          inFlightSaves.add(p);
+          p.finally(() => inFlightSaves.delete(p));
+          return p;
+        }
+        // KaneMotion : acquérir le verrou GPU (décharge Forge + animationBusy = true + poll /api/status) avant les POST GPU lourds
+        if (method === 'POST' && HEAVY_GPU_POST.test(url.pathname)) {
+          const acq = await request('animation-gpu-acquire', { route: url.pathname }, 65000);
+          if (!acq.ok) {
+            return new Response(JSON.stringify({ error: acq.error || 'Studio IA occupé' }), { status: 409, headers: { 'Content-Type': 'application/json' } });
+          }
+        }
+        // /api/projets/select peut lancer une extraction IA en tâche de fond si le projet n'a que scene.png (autoExtract)
+        if (method === 'POST' && url.pathname === '/api/projets/select') {
+          const res = await fetchOriginal(input, init);
+          if (res.ok) {
+            res.clone().json().then(data => {
+              if (data?.extracting) request('animation-gpu-acquire', { route: '/api/projets/select' }, 65000).catch(() => {});
+            }).catch(() => {});
+          }
+          return res;
         }
       }
       return fetchOriginal(input, init);
@@ -69,6 +90,7 @@ module.exports = function installSuiteBridge(kind) {
       if (m.op === 'theme') theme(m);
       else if (kind === 'animation') {
         if (m.op === 'flush') {
+          if (inFlightSaves.size) await Promise.allSettled([...inFlightSaves]);
           value = { ok: true };
         } else {
           const until = Date.now() + 15000;

@@ -1,7 +1,7 @@
 {
   "name": "kaneapp",
   "productName": "KaneApp",
-  "version": "1.58.0",
+  "version": "1.58.1",
   "description": "KaneApp — éditeur d'images, Studio IA, Lora Studio, KaneMotion, Vidéo IA, Kane DLSS et Montage",
   "main": "main.js",
   "private": true,

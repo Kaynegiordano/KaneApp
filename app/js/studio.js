@@ -28,7 +28,7 @@
     noom: { unet: false, vae: false }, script: 'None', scriptArgs: {}, open: {},
   });
   const DEF = {
-    v: 1, tab: 'txt2img', i2iMode: 'img2img', scale: 'anima', translate: false, translateOptIn: 1, saveImages: true, livePreview: true, previewMode: 'net', seeded: false, presetName: '', promptHistory: [],
+    v: 1, tab: 'txt2img', i2iMode: 'img2img', scale: 'anima', translate: false, translateOptIn: 1, saveImages: true, livePreview: true, previewMode: 'net', fbcache: '0', seeded: false, presetName: '', promptHistory: [],
     negOpen: false, infoOpen: false, drawer: null, loupe: true, filmMode: 'session',
     lora: { q: '', sort: 'new' },
     painter: { size: 40, color: '#ff7a30', erase: false },
@@ -83,10 +83,22 @@
 
   /* ---------------------------------------------------------------- catalogue de Forge */
   let cat = null, catErr = '', loading = false, loadCatPromise = null;
-  const blobUrl = u8 => URL.createObjectURL(new Blob([u8], { type: 'image/jpeg' }));
+  // Cache d'ObjectURL pour les vignettes LoRA / modèles : réutilise les URLs existantes si l'image n'a pas changé
+  const previewUrlCache = new Map();
+  const previewSig = u8 => `${u8.byteLength}:${u8[0]}:${u8[u8.byteLength >> 1]}:${u8[u8.byteLength - 1]}`;
+  const getPreviewUrl = (key, u8) => {
+    const sig = previewSig(u8), hit = previewUrlCache.get(key);
+    if (hit && hit.sig === sig) return hit.url;
+    if (hit) URL.revokeObjectURL(hit.url);
+    const next = URL.createObjectURL(new Blob([u8], { type: 'image/jpeg' }));
+    previewUrlCache.set(key, { sig, url: next });
+    return next;
+  };
   const decorate = r => {
-    for (const l of r.loras) if (l.preview) l.url = blobUrl(l.preview);
-    for (const m of r.models) if (m.preview) m.url = blobUrl(m.preview);
+    const alive = new Set();
+    for (const l of r.loras) if (l.preview) { const k = 'l:' + l.name; alive.add(k); l.url = getPreviewUrl(k, l.preview); l.preview = null; }
+    for (const m of r.models) if (m.preview) { const k = 'm:' + m.title; alive.add(k); m.url = getPreviewUrl(k, m.preview); m.preview = null; }
+    for (const [k, v] of previewUrlCache) if (!alive.has(k)) { URL.revokeObjectURL(v.url); previewUrlCache.delete(k); }
     return r;
   };
   // Dernier catalogue connu : la page est utilisable tout de suite, pendant que le moteur démarre (une dizaine de secondes)
@@ -109,7 +121,6 @@
         const r = await N.forgeCatalog(url());
         if (r.ok) {
           decorate(r);
-          if (cat) for (const x of [...cat.loras, ...cat.models]) if (x.url) URL.revokeObjectURL(x.url);
           cat = r; catErr = '';
           if (!FX.seeded && r.defaults && r.defaults.t2i) {   // première fois : les valeurs par défaut de l'interface de Forge
             for (const k of ['t2i', 'i2i']) for (const [key, v] of Object.entries(r.defaults[k] || {})) {
@@ -136,14 +147,19 @@
     return cat && !cat.stale ? cat : await loadCat();
   }
   // Charge le modèle en avance (première génération : 15 à 20 s de chargement des poids sinon)
-  let warmed = false, warming = false;
+  let warmed = false, warming = false, warmPromise = null;
   async function warm() {
-    if (warmed || warming || !N || !N.forgeWarm || BUSY || PREPARING || KS.animationBusy || !KS.engine || !KS.engine.ready()) return;
+    if (warmed || warming || warmPromise || !N || !N.forgeWarm || BUSY || PREPARING || KS.animationBusy || !KS.engine || !KS.engine.ready()) return warmPromise;
     if (await KS.trainingRunning()) return;
+    if (BUSY || PREPARING || KS.animationBusy) return;
     warming = true; renderTop();
-    try { const r = await N.forgeWarm(url()); warmed = !!(r && r.ok); } catch { /* sera chargé à la première génération */ }
-    warming = false; renderTop();
+    warmPromise = (async () => {
+      try { const r = await N.forgeWarm(url()); if (r && r.ok) warmed = true; } catch { /* sera chargé à la première génération */ }
+      finally { warming = false; warmPromise = null; renderTop(); }
+    })();
+    return warmPromise;
   }
+  const waitWarm = async () => { if (warmPromise) try { await warmPromise; } catch { /* rien */ } };
   // modèle déchargé pour libérer la mémoire graphique : préchauffé de nouveau à la prochaine ouverture du Studio
   N?.onVramReleased?.(() => { warmed = false; });
 
@@ -301,10 +317,17 @@
   /* ---------------------------------------------------------------- rendu de la page */
   let observers = [];
   const trackRO = ro => { observers.push(ro); return ro; };
+  const revokeProgUrl = () => {
+    if (!els.progImg) return;
+    if (els.progImg._u) { URL.revokeObjectURL(els.progImg._u); els.progImg._u = null; }
+    els.progImg.onload = null;
+    els.progImg.removeAttribute('src');
+  };
   const clearObservers = () => { for (const ro of observers) try { ro.disconnect(); } catch { /* rien */ } observers = []; };
   function render() {
     if (!SD.on || !root) return;
     clearObservers();
+    if (!BUSY) revokeProgUrl();
     for (const c of Object.values(CTX)) if (c.find && c.find.destroy) c.find.destroy();
     CTX.i2i.finishStroke && CTX.i2i.finishStroke();
     CTX.i2i.finishStroke = null; CTX.i2i.paintDraw = null;
@@ -895,11 +918,13 @@
       return out;
     }, { on: [st.kd, 'enabled'], tip: 'Détaille chaque partie du corps après la génération (détecteurs pour l’illustration)' });
   }
+  const FBCACHE_OPTS = [['0', 'Désactivé (qualité max)'], ['0.06', 'Équilibré (×1,3)'], ['0.1', 'Turbo (×1,6)']];
   const advAcc = (st, k) => acc('Avancé', st, 'adv', () => [
+    select('Accélération DiT (First-Block Cache)', FBCACHE_OPTS, FX, 'fbcache', 'Cache de résidus inter-étapes pour ANIMA DiT : accélère l’inférence (0 = désactivé par défaut)', rp),
     h('div.fx-sub', { text: 'Never OOM Integrated' }),
     check('Décharger le modèle à chaque passe (UNet)', st.noom, 'unet', 'Enabled for UNet (always offload) : plus lent, mais pas de manque de mémoire'),
     check('VAE par tuiles', st.noom, 'vae', 'Enabled for VAE (always tiled) : indispensable pour les très grandes images'),
-    ...scriptBlock(st, k)], { active: st.noom.unet || st.noom.vae || (st.script && st.script !== 'None'), tip: 'Never OOM, scripts de Forge (X/Y/Z plot, Prompt matrix…)' });
+    ...scriptBlock(st, k)], { active: (+FX.fbcache || 0) > 0 || st.noom.unet || st.noom.vae || (st.script && st.script !== 'None'), tip: 'Accélération DiT, Never OOM, scripts de Forge (X/Y/Z plot, Prompt matrix…)' });
   const SCRIPT_NAMES = { 'prompt matrix': 'Prompt matrix', 'prompts from file or textbox': 'Prompts from file or textbox', 'x/y/z plot': 'X/Y/Z plot', loopback: 'Loopback', 'sd upscale': 'SD upscale' };
   const SCRIPT_HELP = {
     'x/y/z plot': 'Grille de comparaison : choisissez un paramètre par axe et ses valeurs séparées par des virgules (ex. Steps : 20, 30, 40 ; CFG Scale : 3, 4, 5).',
@@ -1096,6 +1121,8 @@
     if (c._nLora !== n) { c._nLora = n; renderPills(c); if (POP && POP.id === 'lora') refreshPop(); }
     for (const el of c.left.querySelectorAll('.fx-card[data-lora]')) el.classList.toggle('on', loraRe(el.dataset.lora).test(FX[c.k].prompt));
   }
+  const loraSearchKey = l => l._q || (l._q = (l.rel + '\\' + l.name + ' ' + (l.alias || '') + ' ' + (l.trigger || '') + ' ' + (l.description || '')).toLowerCase());
+  const LORA_PAGE = 80;
   function loraTab(c) {
     const L = FX.lora;
     const q = h('input.fx-in.fx-search', { type: 'search', placeholder: 'Rechercher un LoRA…', value: L.q, spellcheck: false });
@@ -1107,22 +1134,47 @@
     const folders = [...new Set(cat.loras.map(l => l.rel).filter(Boolean))].sort((a, b) => a.localeCompare(b));
     const chips = h('div.fx-folders');
     const grid = h('div.fx-cards');
+    const cardCache = new Map();
+    const cardFor = l => {
+      let card = cardCache.get(l.name);
+      if (!card) {
+        const edit = h('button.fx-card-edit', { text: '🛠️', title: 'Modifier la fiche (comme le bouton 🛠 de Forge)' });
+        edit.addEventListener('click', e => { e.stopPropagation(); editLora(l); });
+        card = h('div.fx-card', { role: 'button', tabIndex: 0, 'data-lora': l.name, title: l.name + (l.description ? '\n' + l.description : '') + (l.trigger ? '\nActivation text : ' + l.trigger : '') + '\nPreferred weight : ' + (l.weight || 1) + (l.rel ? '\n' + l.rel + '\\' : '') },
+          l.url ? h('img', { src: l.url, alt: '', loading: 'lazy', decoding: 'async' }) : h('div.fx-nopv', { text: 'NO PREVIEW' }), edit, h('div.fx-card-n', { text: l.alias || l.name }));
+        card.addEventListener('click', () => toggleLora(c, l));
+        card.addEventListener('keydown', e => { if (e.target === card && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); toggleLora(c, l); } });
+        cardCache.set(l.name, card);
+      }
+      card.classList.toggle('on', loraRe(l.name).test(FX[c.k].prompt));
+      return card;
+    };
+    let io = null;
+    const stopIo = () => { if (io) { io.disconnect(); io = null; } };
     const fill = () => {
+      stopIo();
       const term = L.q.trim().toLowerCase();
-      let list = cat.loras.filter(l => !term || (l.rel + '\\' + l.name + ' ' + (l.alias || '') + ' ' + (l.trigger || '') + ' ' + (l.description || '')).toLowerCase().includes(term));
+      let list = cat.loras.filter(l => !term || loraSearchKey(l).includes(term));
       if (L.sort === 'new') list = list.slice().sort((a, b) => b.mtime - a.mtime);
       else if (L.sort === 'old') list = list.slice().sort((a, b) => a.mtime - b.mtime);
       else if (L.sort === 'name') list = list.slice().sort((a, b) => a.name.localeCompare(b.name));
-      grid.replaceChildren(...list.map(l => {
-        const edit = h('button.fx-card-edit', { text: '🛠️', title: 'Modifier la fiche (comme le bouton 🛠 de Forge)' });
-        edit.addEventListener('click', e => { e.stopPropagation(); editLora(l); });
-        const card = h('div.fx-card' + (loraRe(l.name).test(FX[c.k].prompt) ? '.on' : ''), { role: 'button', tabIndex: 0, 'data-lora': l.name, title: l.name + (l.description ? '\n' + l.description : '') + (l.trigger ? '\nActivation text : ' + l.trigger : '') + '\nPreferred weight : ' + (l.weight || 1) + (l.rel ? '\n' + l.rel + '\\' : '') },
-          l.url ? h('img', { src: l.url, alt: '', loading: 'lazy' }) : h('div.fx-nopv', { text: 'NO PREVIEW' }), edit, h('div.fx-card-n', { text: l.alias || l.name }));
-        card.addEventListener('click', () => toggleLora(c, l));
-        card.addEventListener('keydown', e => { if (e.target === card && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); toggleLora(c, l); } });
-        return card;
-      }));
+      let shown = Math.min(list.length, LORA_PAGE);
+      grid.replaceChildren(...list.slice(0, shown).map(cardFor));
       if (!list.length) grid.appendChild(h('div.fx-note', { text: cat.loras.length ? 'Aucun LoRA ne correspond.' : 'Aucun LoRA dans Forge.' }));
+      else if (shown < list.length) {
+        const more = h('div.fx-cards-more');
+        grid.appendChild(more);
+        io = trackRO(new IntersectionObserver(entries => {
+          if (!entries.some(e => e.isIntersecting)) return;
+          const end = Math.min(list.length, shown + LORA_PAGE);
+          const frag = document.createDocumentFragment();
+          for (let i = shown; i < end; i++) frag.appendChild(cardFor(list[i]));
+          shown = end;
+          grid.insertBefore(frag, more);
+          if (shown >= list.length) { more.remove(); stopIo(); }
+        }, { root: c.left || null, rootMargin: '260px' }));
+        io.observe(more);
+      }
       chips.replaceChildren(...['', ...folders].map(f => {
         const b = h('button.fx-chip' + ((f === '' ? !term : term === f.toLowerCase()) ? '.on' : ''), { text: f ? f + '\\' : 'Tous' });
         b.addEventListener('click', () => { L.q = f; q.value = f; save(); fill(); }); return b;
@@ -1169,8 +1221,14 @@
     if (ok !== 'ok') return;
     const r = await N.loraMetaWrite(l.name, f, preview);
     if (!r.ok) return KS.toast('Fiche non enregistrée : ' + r.error, 'err', 6000);
-    Object.assign(l, { description: f.description, sdVersion: f.sdVersion, trigger: f.trigger.trim(), weight: f.weight, negative: f.negative, notes: f.notes });
-    if (preview) { if (l.url) URL.revokeObjectURL(l.url); l.url = URL.createObjectURL(new Blob([preview], { type: 'image/png' })); }
+    Object.assign(l, { description: f.description, sdVersion: f.sdVersion, trigger: f.trigger.trim(), weight: f.weight, negative: f.negative, notes: f.notes, _q: '' });
+    if (preview) {
+      const k = 'l:' + l.name, prev = previewUrlCache.get(k);
+      if (prev) URL.revokeObjectURL(prev.url);
+      else if (l.url) URL.revokeObjectURL(l.url);
+      l.url = URL.createObjectURL(new Blob([preview], { type: 'image/png' }));
+      previewUrlCache.set(k, { sig: previewSig(preview), url: l.url });
+    }
     KS.toast('Fiche de « ' + (l.alias || l.name) + ' » enregistrée (aussi pour Forge)', 'ok');
     renderParams(); for (const c of [CTX.t2i, CTX.i2i]) renderChips(c);
   }
@@ -1327,10 +1385,23 @@
     }
     return items;
   }
-  const releaseItems = o => { for (const it of o.items || []) if (it.url && it.url.startsWith('blob:')) URL.revokeObjectURL(it.url); };
-  const trimOut = (o, max = 16) => {
-    while (o.items.length > max) { const x = o.items.pop(); if (x.url && x.url.startsWith('blob:')) URL.revokeObjectURL(x.url); }
+  const releaseItem = it => {
+    if (!it) return;
+    if (it.url && it.url.startsWith('blob:')) { URL.revokeObjectURL(it.url); it.url = ''; }
+    it.canvas = null; it.bytes = null; it.kdZones = null; it.before = null;
   };
+  const releaseItems = o => { for (const it of o.items || []) releaseItem(it); };
+  const trimOut = (o, max = 8) => {
+    while (o.items.length > max) releaseItem(o.items.pop());
+  };
+  // Référence légère vers l'image précédente (avant/après) : garde le PNG compressé au lieu d'un second canevas décodé
+  const snapBefore = it => ({
+    blob: it.blob || (it.bytes ? new Blob([it.bytes], { type: 'image/png' }) : null),
+    canvas: (it.blob || it.bytes) ? null : it.canvas,
+    w: it.w || (it.canvas ? it.canvas.width : 0),
+    h: it.h || (it.canvas ? it.canvas.height : 0),
+    info: it.info, seed: it.seed, from: it.from, gid: it.gid,
+  });
   // Galerie de la séance : le PNG compressé et une vignette, pas l'image décodée (60 images 1856 × 1024 décodées
   // tenaient environ 1 Go de mémoire graphique, prise au moteur). L'image n'est décodée qu'au moment de s'en servir.
   function pushGallery(items) {
@@ -1339,8 +1410,10 @@
       const c = it.canvas, k = 220 / Math.max(c.width, c.height);
       const t = U.canvas(Math.max(1, Math.round(c.width * k)), Math.max(1, Math.round(c.height * k)));
       t.getContext('2d').drawImage(c, 0, 0, t.width, t.height);
+      const thumb = t.toDataURL('image/jpeg', 0.82);
+      t.width = t.height = 0;
       const g = { id: U.uid(), w: c.width, h: c.height, blob: it.bytes ? new Blob([it.bytes], { type: 'image/png' }) : null, canvas: null,
-        info: it.info, params: it.params, seed: it.seed, kind: it.kind, from: it.from, beforeId: it.before?.gid || null, time: Date.now(), thumb: t.toDataURL('image/jpeg', 0.82) };
+        info: it.info, params: it.params, seed: it.seed, kind: it.kind, from: it.from, beforeId: it.before?.gid || null, time: Date.now(), thumb };
       if (!g.blob) { g.canvas = c; U.blobFromCanvas(c).then(b => { if (b) { g.blob = b; g.canvas = null; } }); }
       SD.gallery.unshift(g); it.gid = g.id;
     }
@@ -1527,9 +1600,10 @@
   }
   // résultat d'un passage Kane Detailer : nouvelle image en tête du lot, avant / après possible
   function kdResult(key, it, r, info) {
+    const before = snapBefore(it);
     return fromPng(r.image).then(canvas => {
       const item = { canvas, bytes: r.image, url: URL.createObjectURL(new Blob([r.image], { type: 'image/png' })), info: (info ? info + '\n' : '') + r.info, kind: it.kind || 'txt2img', from: 'Kane Detailer',
-        kdZones: r.zones || null, kdReport: r.report || [], seed: it.seed, params: it.params, before: { canvas: it.canvas, info: it.info, seed: it.seed, from: it.from, gid: it.gid } };
+        kdZones: r.zones || null, kdReport: r.report || [], seed: it.seed, params: it.params, before };
       const o = OUT[key] || OUT.t2i; o.items.unshift(item); trimOut(o); o.sel = 0; pushGallery([item]); renderOut(key in OUT ? key : 't2i');
       return item;
     });
@@ -1542,6 +1616,7 @@
     detailing = true; renderGenButtons();
     try {
       if (await trainingRuns()) return;
+      await waitWarm();
       const { st, info, payload: base } = await kdRequest(key, it);
       const parts = st.kd.parts.length ? st.kd.parts : (cat.kdInfo.presets['Corps entier'] || []);
       const payload = { ...base, parts };
@@ -1608,7 +1683,7 @@
       const res = (await toItems(r, 'txt2img', p)).filter(x => !x.grid)[0];
       if (!res) throw new Error('Forge n\'a renvoyé aucune image (génération interrompue ?)');
       res.params = snapParams(st); res.seed = seed;
-      res.before = { canvas: it.canvas, info: it.info, seed, from: it.from, gid: it.gid };
+      res.before = snapBefore(it);
       OUT.t2i.items.unshift(res); trimOut(OUT.t2i); OUT.t2i.sel = 0; FX.tab = 'txt2img';
       render(); pushGallery([res]);
       compareBefore(res);
@@ -1681,6 +1756,7 @@
     detailing = true; renderGenButtons();
     try {
       if (await trainingRuns()) return;
+      await waitWarm();
       const { info, payload } = await kdRequest(key, it);
       const label = kdLabel(zone.part);
       KS.toast('Kane Detailer : « ' + label + ' » repeinte de nouveau…', 'info', 4000);
@@ -1794,7 +1870,7 @@
     OUT.t2i.sel = 0; paramsTo('t2i', it); FX.tab = 'txt2img'; save(); await C.toggleStudio(true); render();
   };
   function progressBox() {
-    if (els.progImg && els.progImg._u) { URL.revokeObjectURL(els.progImg._u); els.progImg._u = null; }
+    revokeProgUrl();
     const bar = h('i'), txt = h('span', { text: 'En attente de Forge…' }), img = h('img.fx-live', { alt: '', hidden: true });
     Object.assign(els, { progBar: bar, progTxt: txt, progImg: img });
     return { box: h('div.fx-prog', h('div.fx-prog-bar', bar), txt), img };
@@ -2021,12 +2097,13 @@
   async function showGallery(g) {
     const o = OUT.t2i, i = o.items.findIndex(x => x.gid === g.id);
     if (i >= 0) { o.sel = i; o.board = false; return renderOut('t2i'); }
-    const full = await galleryItem(g), bytes = g.blob ? new Uint8Array(await g.blob.arrayBuffer()) : null;
+    const full = await galleryItem(g), blob = g.blob || await U.blobFromCanvas(full.canvas);
+    const bytes = blob ? new Uint8Array(await blob.arrayBuffer()) : null;
     const before = g.before || (g.beforeId ? SD.gallery.find(x => x.id === g.beforeId) : null) || null;
-    o.items.unshift({ canvas: full.canvas, bytes, url: g.blob ? URL.createObjectURL(g.blob) : full.canvas.toDataURL('image/png'), info: g.info, params: g.params, seed: g.seed, kind: g.kind, from: g.from, gid: g.id, before });
+    o.items.unshift({ canvas: full.canvas, bytes, url: URL.createObjectURL(blob), info: g.info, params: g.params, seed: g.seed, kind: g.kind, from: g.from, gid: g.id, before });
     o.sel = 0; o.board = false;
-    // les images revues s'ajoutent devant : au-delà de 16, les plus anciennes sont libérées (elles restent dans la séance)
-    trimOut(o, 16);
+    // les images revues s'ajoutent devant : au-delà de 8, les plus anciennes sont libérées (elles restent dans la séance)
+    trimOut(o);
     renderOut('t2i');
   }
   function stepFilm(dir) {
@@ -2081,10 +2158,10 @@
         const p = Math.max(0, Math.min(1, r.progress || 0));
         els.progBar.style.width = Math.round(p * 100) + '%';
         els.progTxt.textContent = (BUSY.label ? BUSY.label + ' · ' : '') + Math.round(p * 100) + '%' + (r.eta > 0 ? ` · ${Math.round(r.eta)} s restantes` : '') + (r.steps ? ` · étape ${r.step || 0} / ${r.steps}` : '') + (p === 0 && !r.image ? ' · préparation (chargement du modèle…)' : '');
-        if (r.image) {
+        if (r.image && BUSY && els.progImg) {
           if (els.progImg._u) URL.revokeObjectURL(els.progImg._u);
           els.progImg._u = URL.createObjectURL(new Blob([r.image], { type: 'image/jpeg' }));
-          els.progImg.onload = () => { const v = els.progView; if (v && els.progImg.naturalWidth) v.style.aspectRatio = els.progImg.naturalWidth + ' / ' + els.progImg.naturalHeight; };
+          els.progImg.onload = () => { const v = els.progView; if (v && els.progImg && els.progImg.naturalWidth) v.style.aspectRatio = els.progImg.naturalWidth + ' / ' + els.progImg.naturalHeight; };
           els.progImg.src = els.progImg._u; els.progImg.hidden = false;
         }
       }
@@ -2094,11 +2171,16 @@
   async function runForge(k, call) {
     BUSY = { k, t0: performance.now() };
     refreshBusy(k);
+    if (warmPromise) {
+      if (els.progTxt) els.progTxt.textContent = 'Fin du préchauffage du modèle…';
+      await waitWarm();
+      if (BUSY && BUSY.stopping) return { ok: false, error: 'Génération annulée' };
+    }
     progTimer = setInterval(tick, 700);
     try { return await (KS.suite ? KS.suite.run('Génération · Studio IA', call) : call()); }
     finally {
       clearInterval(progTimer);
-      if (els.progImg && els.progImg._u) URL.revokeObjectURL(els.progImg._u);
+      revokeProgUrl();
       const dt = ((performance.now() - BUSY.t0) / 1000).toFixed(1) + ' sec.';
       BUSY = null; if (OUT[k]) OUT[k].time = dt;
       refreshBusy(k);
@@ -2183,7 +2265,9 @@
     }
     // aperçu : « net » = le latent décodé par le VAE (même taille que le résultat), « rapide » = approximation 8 fois plus petite
     const net = FX.livePreview !== false && FX.previewMode !== 'fast';
+    const fbc = +FX.fbcache || 0;
     p.override_settings = { ...(p.override_settings || {}), live_previews_enable: FX.livePreview !== false, show_progress_type: net ? 'Full' : 'RGB', show_progress_every_n_steps: net ? Math.max(2, Math.round((+st.steps || 20) / 8)) : 1 };
+    if (fbc > 0) p.override_settings.anima_fbcache_threshold = fbc;
     p.override_settings_restore_afterwards = p.override_settings_restore_afterwards !== false;
     return p;
   }
@@ -2487,6 +2571,7 @@
       pane('Génération',
         check('Traduire en anglais les invites écrites en français (modèle local Opus-MT)', FX, 'translate', 'Désactivé par défaut pour envoyer vos invites anglaises et mots d’activation de LoRA tels quels à Forge', () => { trNote(CTX.t2i); trNote(CTX.i2i); }),
         check('Enregistrer les images comme Forge (dossiers output\\txt2img-images, img2img-images…)', FX, 'saveImages', 'Avec leurs paramètres (PNG Info), comme l\'interface de Forge'),
+        select('Accélération DiT (First-Block Cache)', FBCACHE_OPTS, FX, 'fbcache', 'Cache de résidus inter-étapes pour ANIMA DiT : accélère l’inférence (Équilibré ×1,3 · Turbo ×1,6 · Désactivé par défaut pour une qualité maximale)'),
         select('Aperçu en direct pendant la génération', [['net', 'Net : décodé par le VAE, même taille que le résultat'], ['fast', 'Rapide : petite image approximative'], ['off', 'Désactivé']],
           { get v() { return FX.livePreview === false ? 'off' : FX.previewMode === 'fast' ? 'fast' : 'net'; }, set v(x) { FX.livePreview = x !== 'off'; FX.previewMode = x === 'fast' ? 'fast' : 'net'; save(); } }, 'v',
           'Net coûte environ 10 % de temps en plus (un décodage toutes les quelques étapes)')),
@@ -2688,6 +2773,7 @@
   };
   KS.studioApi = {
     isBusy: () => !!(BUSY || PREPARING || detailing),
+    warm,
     interrupt,
     addToPrompt: async (text) => { const st = FX.t2i; st.prompt = (st.prompt ? st.prompt.replace(/\s+$/, '') + ' ' : '') + text; save(); FX.tab = 'txt2img'; await C.toggleStudio(true); if (N.forgeRefreshLoras && KS.engine && KS.engine.ready()) { await N.forgeRefreshLoras(url()); await loadCat(); } render(); },
     reloadCat: loadCat, cat: () => cat, selected: () => selItem('t2i'),
@@ -2761,6 +2847,7 @@
     } else {
       closePop();
       clearObservers();
+      revokeProgUrl();
       for (const c of Object.values(CTX)) if (c.find && c.find.destroy) c.find.destroy();
       CTX.i2i.finishStroke && CTX.i2i.finishStroke();
       CTX.i2i.finishStroke = null; CTX.i2i.paintDraw = null;
