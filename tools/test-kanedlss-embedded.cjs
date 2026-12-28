@@ -42,12 +42,17 @@ app.whenReady().then(async () => {
     const homeCheck = await win.webContents.executeJavaScript(\`
       (() => {
         const nav = document.getElementById('kane-nav');
+        const edge = document.getElementById('kane-nav-edge');
         const btn = document.querySelector('.ws-btn[data-v="kanedlss"]');
         const step = [...document.querySelectorAll('.suite-step b')].find(b => b.textContent.includes('Kane DLSS'));
-        return { navPinned: !!(nav && !nav.hidden), navBtn: !!btn, homeCard: !!step };
+        const dynamicClosed = !!(nav && nav.hidden && edge);
+        window.KS?.nav?.open?.();
+        const opensCleanly = !!(nav && !nav.hidden);
+        window.KS?.nav?.close?.();
+        return { dynamicClosed, opensCleanly, navBtn: !!btn, homeCard: !!step };
       })()
     \`);
-    if (!homeCheck.navBtn || !homeCheck.homeCard || !homeCheck.navPinned) {
+    if (!homeCheck.navBtn || !homeCheck.homeCard || !homeCheck.dynamicClosed || !homeCheck.opensCleanly) {
       throw new Error('Bouton/carte/rail Kane DLSS incomplet : ' + JSON.stringify(homeCheck));
     }
 

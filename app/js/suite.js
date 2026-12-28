@@ -517,54 +517,118 @@
     };
     decorateNavButtons();
     setTimeout(decorateNavButtons, 60);
-    // Navigation KaneApp : rail latéral studio épinglé par défaut (repliable via le bouton K ou « Détacher »).
-    if (KS.prefs.navPinned === undefined) KS.prefs.navPinned = true;
-    const pinButton = ui.btn('', () => { KS.prefs.navPinned = !KS.prefs.navPinned; KS.prefs.save(); KS.emit('prefs'); }, '.small.kn-pin');
+    // Navigation KaneApp : panneau dynamique par défaut (apparaît au survol du bord gauche ou du bouton KaneApp en haut, sinon masqué).
+    if (!KS.prefs.navDynamicMigrated) {
+      KS.prefs.navPinned = false;
+      KS.prefs.navDynamicMigrated = true;
+      KS.prefs.save();
+    }
+    const pinButton = ui.btn('', () => {
+      cancelHoverTimers();
+      KS.prefs.navPinned = !KS.prefs.navPinned;
+      KS.prefs.save();
+      KS.emit('prefs');
+    }, '.small.kn-pin');
     const brand = KS.$('#titlebar .brand');
+    const edge = h('div#kane-nav-edge', { 'aria-hidden': 'true' });
     nav = h('aside#kane-nav', { hidden: !KS.prefs.navPinned, 'aria-label': 'Navigation KaneApp' },
       h('div.kn-head', projectButton, pinButton),
       h('div.kn-title', { text: 'Espaces' }), sw,
       h('div.kn-title', { text: 'Projet' }),
       h('div.kn-actions', captureButton, ui.btn('Bibliothèque', () => S.library(), '.small.sb-library'), taskButton),
       h('div.kn-foot', ui.btn('Préférences', () => KS.dialogs.prefs(), '.small', 'settings')));
-    document.body.append(nav);
+    document.body.append(edge, nav);
     const pinned = () => !!KS.prefs.navPinned;
+    let hoverOpenTimer = null, hoverCloseTimer = null, openedByHoverAt = 0;
+    const cancelHoverTimers = () => {
+      clearTimeout(hoverOpenTimer); hoverOpenTimer = null;
+      clearTimeout(hoverCloseTimer); hoverCloseTimer = null;
+    };
     const layoutNav = () => {
       const open = !nav.hidden;
-      document.documentElement.classList.toggle('kn-pinned', open && pinned());
+      const root = document.documentElement;
+      const wasPinnedLayout = root.classList.contains('kn-pinned');
+      const isPinnedLayout = open && pinned();
+      root.classList.toggle('kn-pinned', isPinnedLayout);
+      root.classList.toggle('kn-open', open);
       brand?.classList.toggle('kn-on', open);
       pinButton.textContent = pinned() ? 'Détacher' : 'Épingler';
-      pinButton.title = pinned() ? 'Le panneau se ferme après chaque choix' : 'Garder le panneau ouvert et réserver sa place';
-      setTimeout(() => { window.dispatchEvent(new Event('resize')); try { KS.view.resize(); } catch { /* pas encore prêt */ } }, 0);
+      pinButton.title = pinned() ? 'Passer en mode dynamique (apparaît au survol du bord gauche ou de KaneApp)' : 'Garder le panneau affiché en permanence';
+      if (wasPinnedLayout !== isPinnedLayout) {
+        setTimeout(() => { window.dispatchEvent(new Event('resize')); try { KS.view.resize(); } catch { /* pas encore prêt */ } }, 0);
+      }
     };
-    const setNav = open => { nav.hidden = !open; layoutNav(); };
+    const setNav = open => {
+      if (!open) { cancelHoverTimers(); openedByHoverAt = 0; }
+      else { clearTimeout(hoverCloseTimer); hoverCloseTimer = null; }
+      nav.hidden = !open;
+      layoutNav();
+    };
     KS.nav = { open: () => setNav(true), close: () => setNav(false), toggle: () => setNav(nav.hidden) };
+    // Ouverture/fermeture dynamique au survol du bord gauche ou du bouton KaneApp en haut à gauche
+    let menuFromNav = false;
+    const canAutoOpen = e => !pinned() && !KS.modalOpen() && !document.body.classList.contains('screen-full') && !(e && e.buttons);
+    const scheduleOpen = (delay, e) => {
+      if (!canAutoOpen(e)) return;
+      clearTimeout(hoverCloseTimer); hoverCloseTimer = null;
+      if (!nav.hidden) return;
+      clearTimeout(hoverOpenTimer);
+      hoverOpenTimer = setTimeout(() => {
+        hoverOpenTimer = null;
+        if (!canAutoOpen()) return;
+        openedByHoverAt = Date.now();
+        setNav(true);
+      }, delay);
+    };
+    const scheduleClose = (delay = 220) => {
+      clearTimeout(hoverOpenTimer); hoverOpenTimer = null;
+      if (pinned() || nav.hidden || menuFromNav) return;
+      clearTimeout(hoverCloseTimer);
+      hoverCloseTimer = setTimeout(() => {
+        hoverCloseTimer = null;
+        if (pinned() || menuFromNav) return;
+        if (nav.matches(':hover') || brand?.matches(':hover') || edge.matches(':hover')) return;
+        setNav(false);
+      }, delay);
+    };
+    edge.addEventListener('pointerenter', e => scheduleOpen(80, e));
+    edge.addEventListener('pointermove', e => { if (nav.hidden && !hoverOpenTimer) scheduleOpen(80, e); });
+    edge.addEventListener('pointerleave', () => { clearTimeout(hoverOpenTimer); hoverOpenTimer = null; if (!nav.hidden) scheduleClose(220); });
+    nav.addEventListener('pointerenter', () => { clearTimeout(hoverCloseTimer); hoverCloseTimer = null; });
+    nav.addEventListener('pointerleave', () => scheduleClose(220));
+    document.addEventListener('pointerleave', () => scheduleClose(180));
+    window.addEventListener('blur', () => { if (!pinned() && !menuFromNav && !nav.hidden) setNav(false); });
     if (brand) {
       brand.classList.add('kn-brand');
       brand.setAttribute('role', 'button');
       brand.tabIndex = 0;
-      brand.title = 'KaneApp : changer d’espace et navigation';
+      brand.title = 'KaneApp : survoler ou cliquer pour afficher les espaces et le projet';
       if (!brand.querySelector('.kn-current')) {
         brand.append(h('span.kn-current',
           h('i.kn-dot', { 'aria-hidden': 'true' }),
           h('span.kn-cur-label', { text: KS.appearance?.shortLabels?.[KS.appearance.active] || 'Projet' }),
           h('span.kn-caret', { 'aria-hidden': 'true', text: '▾' })));
       }
-      brand.addEventListener('click', () => KS.nav.toggle());
+      brand.addEventListener('pointerenter', e => scheduleOpen(65, e));
+      brand.addEventListener('pointerleave', () => scheduleClose(220));
+      brand.addEventListener('click', () => {
+        cancelHoverTimers();
+        if (!nav.hidden && !pinned() && Date.now() - openedByHoverAt < 450) { openedByHoverAt = 0; return; }
+        KS.nav.toggle();
+      });
       brand.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); KS.nav.toggle(); } });
     }
     // Le panneau se ferme tout de suite (avant le travail lourd d'un espace qui se charge), puis la commande choisie est lancée à l'image suivante.
     const passing = new WeakSet();
-    let menuFromNav = false;
     // Un menu ouvert depuis le panneau (clic droit sur un espace, Capturer) passe au-dessus ; le panneau se referme avec lui.
-    nav.addEventListener('contextmenu', () => { menuFromNav = true; });
+    nav.addEventListener('contextmenu', () => { menuFromNav = true; clearTimeout(hoverCloseTimer); hoverCloseTimer = null; });
     KS.on('menus-closed', () => { if (menuFromNav) { menuFromNav = false; if (!pinned()) setTimeout(() => setNav(false), 0); } });
     nav.addEventListener('click', e => {
       const target = e.target.closest('.ws-btn, .kn-actions .btn, .suite-project-button');
       if (!target || pinned()) return;
       if (passing.delete(target)) return;
       // Capturer ouvre un menu placé sous le bouton : le panneau reste jusqu'à la fermeture de ce menu.
-      if (target.matches('.sb-capture')) { setTimeout(() => { menuFromNav = true; }, 0); return; }
+      if (target.matches('.sb-capture')) { setTimeout(() => { menuFromNav = true; clearTimeout(hoverCloseTimer); hoverCloseTimer = null; }, 0); return; }
       e.stopPropagation(); e.preventDefault();
       setNav(false);
       requestAnimationFrame(() => setTimeout(() => { passing.add(target); target.click(); }, 0));

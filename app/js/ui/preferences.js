@@ -59,7 +59,7 @@
   on('display', 'Écran Retouche', 'showDropHint', 'Indication de dépôt de fichiers', null, true);
   for (const [id, name] of SPACES) add({ tab: 'display', group: 'Espaces du panneau KaneApp', label: name, desc: id === 'studio' ? 'Décochez un espace pour le retirer du panneau. Il reste accessible par le parcours du projet.' : null, type: 'check', kw: 'onglet espace atelier',
     get: () => !P.hiddenSpaces?.[id], set: v => { P.hiddenSpaces = { ...(P.hiddenSpaces || {}), [id]: !v }; } });
-  on('display', 'Panneau KaneApp', 'navPinned', 'Garder le panneau ouvert', 'Le panneau vertical s’ouvre avec le bouton K en haut à gauche. Épinglé, il reste affiché et réserve sa place ; sinon il se referme après chaque choix.', false, { kw: 'navigation espaces menu latéral barre verticale k', apply: false });
+  on('display', 'Panneau KaneApp', 'navPinned', 'Épingler le panneau en permanence', 'Par défaut, le panneau KaneApp est dynamique : il apparaît au survol du bord gauche ou du bouton KaneApp en haut à gauche, puis se replie automatiquement. Épinglé, il reste affiché en permanence.', false, { kw: 'navigation espaces menu latéral barre verticale k dynamique survol', apply: false });
   on('display', 'Panneau KaneApp', 'showCapture', 'Bouton Capturer', 'Dans le panneau KaneApp.', true);
   on('display', 'Panneau KaneApp', 'showLibraryButton', 'Bouton Bibliothèque', null, true);
   on('display', 'Panneau KaneApp', 'showActivity', 'Bouton Activité', null, true);
