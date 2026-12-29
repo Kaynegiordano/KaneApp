@@ -43,35 +43,72 @@ const pending = [];          // fichiers reçus avant que la page soit prête
 const STUDIO_TARGETS = ['img2img', 'inpaint', 'extras', 'pnginfo'];
 let pendingStudio = null;
 let pendingPrompt = null;
-const promptFromArgv = argv => { const a = argv.find(x => typeof x === 'string' && x.startsWith('--kane-prompt=')); return a ? a.slice('--kane-prompt='.length).slice(0, 2000) : null; };
+const pendingMontage = [];
+const stripQuotes = s => String(s || '').trim().replace(/^"(.*)"$/, '$1');
+const existingFile = p => {
+  const q = stripQuotes(p);
+  if (!q) return null;
+  try { return fs.statSync(q).isFile() ? q : null; } catch { return null; }
+};
+const promptFromArgv = argv => { const a = argv.find(x => typeof x === 'string' && x.startsWith('--kane-prompt=')); return a ? stripQuotes(a.slice('--kane-prompt='.length)).slice(0, 2000) : null; };
 function studioFromArgv(argv) {
   const a = argv.find(x => typeof x === 'string' && x.startsWith('--kane-studio='));
-  const t = a ? a.slice('--kane-studio='.length) : null;
+  const t = a ? stripQuotes(a.slice('--kane-studio='.length)).toLowerCase() : null;
   return STUDIO_TARGETS.includes(t) ? t : null;
 }
 
 function filesFromArgv(argv) {
   return argv.slice(app.isPackaged ? 1 : 2).filter(a => {
     if (!a || a.startsWith('-')) return false;
-    try { return fs.statSync(a).isFile(); } catch { return false; }
-  });
+    return !!existingFile(a);
+  }).map(stripQuotes);
+}
+
+function montageFromArgv(argv) {
+  const out = [];
+  let flagOnly = false;
+  for (const raw of argv) {
+    if (typeof raw !== 'string') continue;
+    if (raw === '--kane-montage') {
+      flagOnly = true;
+    } else if (raw.startsWith('--kane-montage=')) {
+      const f = existingFile(raw.slice('--kane-montage='.length));
+      if (f) out.push(f);
+    }
+  }
+  if (flagOnly) {
+    for (const f of filesFromArgv(argv)) {
+      if (!out.includes(f)) out.push(f);
+    }
+  }
+  return { files: out, flagOnly };
 }
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on('second-instance', (_e, argv) => {
-    const files = filesFromArgv(argv);
+    const montage = montageFromArgv(argv);
+    const files = montage.flagOnly ? [] : filesFromArgv(argv);
     const studio = studioFromArgv(argv), prompt = promptFromArgv(argv);
-    if (!win) { pending.push(...files); if (studio && files.length) pendingStudio = studio; if (prompt) pendingPrompt = prompt; return; }
+    if (!win) {
+      pending.push(...files);
+      pendingMontage.push(...montage.files);
+      if (studio && files.length) pendingStudio = studio;
+      if (prompt) pendingPrompt = prompt;
+      return;
+    }
     if (win.isMinimized()) win.restore();
     win.focus();
     files.forEach(p => win.webContents.send('open-path', p));
     if (studio && files.length) win.webContents.send('open-studio', studio);
     if (prompt) win.webContents.send('add-prompt', prompt);
+    if (montage.files.length) win.webContents.send('open-montage', montage.files);
   });
   pendingPrompt = promptFromArgv(process.argv);
-  pending.push(...filesFromArgv(process.argv));
+  const startMontage = montageFromArgv(process.argv);
+  pendingMontage.push(...startMontage.files);
+  if (!startMontage.flagOnly) pending.push(...filesFromArgv(process.argv));
   if (pending.length) pendingStudio = studioFromArgv(process.argv);
   app.whenReady().then(() => {
     kcHost.setup(() => win, {
@@ -229,6 +266,7 @@ ipcMain.handle('write-file', (_e, p, data) => {
 
 ipcMain.handle('get-pending', () => pending.splice(0));
 ipcMain.handle('get-pending-studio', () => { const t = pendingStudio; pendingStudio = null; return t; });
+ipcMain.handle('get-pending-montage', () => pendingMontage.splice(0));
 
 // Polices installées (machine + utilisateur), lues dans le registre
 ipcMain.handle('list-fonts', () => new Promise(resolve => {

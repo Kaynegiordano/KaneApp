@@ -6,6 +6,10 @@ const path = require('path');
 const fs = require('fs');
 const { spawn, execFile } = require('child_process');
 const { pathToFileURL } = require('url');
+const pulse = require('./kane-pulse.cjs');
+
+const PULSE_KEY = 'lorastudio';
+const PULSE_ACCENT = '#a855f7';
 
 function setup(getWin, { managedRuntime, outputPaths, engine }) {
   const dir = path.join(__dirname, 'lorastudio');
@@ -17,6 +21,8 @@ function setup(getWin, { managedRuntime, outputPaths, engine }) {
   let mergeChild = null;
   let mergeOut = '';
   let forgeBase = '';
+  let loraTrainingActive = false;
+  let loraPulseMeta = { id: 'lora-train', title: 'Entraînement LoRA' };
 
   const fromMain = e => {
     const win = getWin();
@@ -70,12 +76,14 @@ function setup(getWin, { managedRuntime, outputPaths, engine }) {
     mergeChild.killedByUs = true;
     try { mergeChild.kill(); } catch { /* déjà fini */ }
     if (mergeOut) try { fs.rmSync(mergeOut + '.tmp', { force: true }); } catch { /* rien */ }
+    pulse.clear(PULSE_KEY);
   };
   const stopAll = () => {
     stopMerge();
     gpuMonitor.stop();
     closeGuard = '';
     frame = null;
+    if (!loraTrainingActive) pulse.clear(PULSE_KEY);
     try { const w = getWin(); if (w && !w.isDestroyed()) w.setProgressBar(-1); } catch { /* rien */ }
   };
   app.on('will-quit', stopAll);
@@ -107,6 +115,9 @@ function setup(getWin, { managedRuntime, outputPaths, engine }) {
       if (w && !w.isDestroyed()) {
         w.setProgressBar(Number.isFinite(+value) ? +value : -1, { mode: ['normal', 'error', 'paused'].includes(mode) ? mode : 'normal' });
       }
+      if (!Number.isFinite(+value) || +value < 0) {
+        if (!loraTrainingActive && !mergeChild) pulse.clear(PULSE_KEY);
+      }
     } catch { /* rien */ }
   });
   H('gpu-stats', () => gpuMonitor.last());
@@ -132,7 +143,52 @@ function setup(getWin, { managedRuntime, outputPaths, engine }) {
         child.stderr.on('data', x => { se += x; if (se.length > 20000) se = se.slice(-20000); });
         child.on('error', reject);
         child.on('close', code => {
-          try { resolve(JSON.parse(so)); }
+          try {
+            const parsed = JSON.parse(so);
+            if (cmd === 'status' && parsed && parsed.ok && parsed.status) {
+              const st = parsed.status;
+              const id = `lora-${st.run || 'train'}`;
+              const title = st.project ? `LoRA · ${st.project}` : loraPulseMeta.title;
+              const outPath = typeof (st.output || st.file) === 'string' ? (st.output || st.file) : null;
+              if (st.running) {
+                loraTrainingActive = true;
+                loraPulseMeta = { id, title };
+                const pct = Number.isFinite(+st.pct) ? Math.max(0, Math.min(1, +st.pct / 100)) : null;
+                const etaRaw = st.eta_s ?? st.eta;
+                const eta = Number.isFinite(+etaRaw) ? Math.max(0, Math.round(+etaRaw)) : null;
+                pulse.emit(PULSE_KEY, {
+                  id,
+                  app: 'Lora Studio',
+                  title,
+                  detail: st.text || (pct !== null ? `${Math.round(pct * 100)} %` : 'Entraînement en cours…'),
+                  progress: pct,
+                  eta_s: eta,
+                  output_path: outPath,
+                  accent: PULSE_ACCENT,
+                  ttl_s: 30,
+                }, { force: true });
+              } else if (loraTrainingActive) {
+                loraTrainingActive = false;
+                if (st.state === 'done') {
+                  pulse.finish(PULSE_KEY, {
+                    id,
+                    app: 'Lora Studio',
+                    title,
+                    detail: outPath ? path.basename(outPath) : 'Entraînement LoRA terminé',
+                    output_path: outPath,
+                    accent: PULSE_ACCENT,
+                    ttl_s: 8,
+                  });
+                } else {
+                  pulse.clear(PULSE_KEY);
+                }
+              }
+            } else if (cmd === 'stop' && loraTrainingActive) {
+              loraTrainingActive = false;
+              pulse.clear(PULSE_KEY);
+            }
+            resolve(parsed);
+          }
           catch { reject(new Error('Passerelle : réponse illisible (' + code + ') ' + se.slice(-400))); }
         });
         child.stdin.end(input);
@@ -304,11 +360,48 @@ function setup(getWin, { managedRuntime, outputPaths, engine }) {
       for (let i = 2; fs.existsSync(out); i++) out = path.join(outDir, `${stem}_${i}.safetensors`);
       input.out = out;
       mergeOut = out;
-      const r = await mergeSpawn(kind, input, m => send('ls:merge-progress', m));
-      if (!r.ok) { try { fs.rmSync(out + '.tmp', { force: true }); } catch { /* rien */ } return r; }
+      pulse.emit(PULSE_KEY, {
+        id: 'lora-merge',
+        app: 'Lora Studio',
+        title: 'Fusion Lora Studio',
+        detail: path.basename(out),
+        progress: 0,
+        output_path: out,
+        accent: PULSE_ACCENT,
+        ttl_s: 30,
+      }, { force: true });
+      const r = await mergeSpawn(kind, input, m => {
+        send('ls:merge-progress', m);
+        const p = Number(m.progress);
+        pulse.emit(PULSE_KEY, {
+          id: 'lora-merge',
+          app: 'Lora Studio',
+          title: 'Fusion Lora Studio',
+          detail: m.step || path.basename(out),
+          progress: Number.isFinite(p) ? (p > 1 ? p / 100 : p) : null,
+          output_path: out,
+          accent: PULSE_ACCENT,
+          ttl_s: 30,
+        });
+      });
+      if (!r.ok) {
+        try { fs.rmSync(out + '.tmp', { force: true }); } catch { /* rien */ }
+        pulse.clear(PULSE_KEY);
+        return r;
+      }
+      pulse.finish(PULSE_KEY, {
+        id: 'lora-merge',
+        app: 'Lora Studio',
+        title: 'Fusion terminée',
+        detail: path.basename(out),
+        output_path: out,
+        accent: PULSE_ACCENT,
+        ttl_s: 8,
+      });
       return { ...r, name: path.basename(out, '.safetensors'), id: (kind === 'loras' ? 'lora:KaneApp/' : 'ckpt:KaneApp/') + path.basename(out) };
     } catch (err) {
       if (out) try { fs.rmSync(out + '.tmp', { force: true }); } catch { /* rien */ }
+      pulse.clear(PULSE_KEY);
       return { ok: false, error: String(err.message || err) };
     }
   });

@@ -7,6 +7,20 @@ const fs = require('fs');
 const os = require('os');
 const { Readable } = require('stream');
 const { execFile } = require('child_process');
+const pulse = require('./kane-pulse.cjs');
+
+const PULSE_KEY = 'kaneclip';
+const PULSE_ACCENT = '#5b8cff';
+
+function inferFfmpegOutput(args) {
+  if (!Array.isArray(args)) return null;
+  for (let i = args.length - 1; i >= 0; i--) {
+    const a = String(args[i] || '').trim();
+    if (!a || a.startsWith('-') || a === 'null' || a.startsWith('pipe:')) continue;
+    if (/[\\/]/.test(a) || /\.[a-z0-9]{2,5}$/i.test(a)) return a;
+  }
+  return null;
+}
 
 // à appeler avant app.whenReady()
 function registerScheme() {
@@ -30,7 +44,77 @@ function setup(getWin, { output, models, pythons, environment } = {}) {
   const appProxy = new Proxy(app, { get: (t, k) => k === 'getPath' ? (n => n === 'userData' ? dataDir : t.getPath(n)) : (typeof t[k] === 'function' ? t[k].bind(t) : t[k]) });
   let frame = null;            // cadre de KaneClip (WebFrameMain), connu à son premier appel
   const pending = [];
-  const send = (channel, payload) => { try { if (frame && !frame.isDestroyed()) frame.send(channel, payload); } catch { frame = null; } };
+  const activeJobs = new Map();
+  const rawSend = (channel, payload) => { try { if (frame && !frame.isDestroyed()) frame.send(channel, payload); } catch { frame = null; } };
+  const send = (channel, payload) => {
+    rawSend(channel, payload);
+    if (!payload) return;
+    if (channel === 'job-progress') {
+      const meta = activeJobs.get(payload.id) || { label: 'export', outputPath: null };
+      if (meta.label === 'proxy' && (payload.elapsed || 0) < 1) return;
+      const pct = Number.isFinite(payload.percent) ? Math.max(0, Math.min(100, payload.percent)) : 0;
+      const eta = pct > 1 && Number.isFinite(payload.elapsed) && payload.elapsed > 0.3
+        ? Math.round(payload.elapsed * (100 - pct) / pct)
+        : null;
+      const title = meta.label === 'proxy' ? 'Proxy Montage' : (meta.outputPath ? `Export · ${path.basename(meta.outputPath)}` : 'Export Montage');
+      const detail = `${Math.round(pct)} %${payload.speed ? ` · ${payload.speed}` : ''}`;
+      pulse.emit(PULSE_KEY, {
+        id: `kaneclip-job-${payload.id}`,
+        app: 'Montage',
+        title,
+        detail,
+        progress: pct / 100,
+        eta_s: eta,
+        output_path: meta.outputPath,
+        accent: PULSE_ACCENT,
+        ttl_s: 30,
+      });
+    } else if (channel === 'job-done') {
+      const meta = activeJobs.get(payload.id);
+      activeJobs.delete(payload.id);
+      if (payload.ok && !payload.canceled && meta && meta.label !== 'proxy') {
+        pulse.finish(PULSE_KEY, {
+          id: `kaneclip-job-${payload.id}`,
+          app: 'Montage',
+          title: 'Export Montage terminé',
+          detail: meta.outputPath ? path.basename(meta.outputPath) : 'Rendu prêt',
+          output_path: meta.outputPath,
+          accent: PULSE_ACCENT,
+          ttl_s: 8,
+        });
+      } else if (!activeJobs.size) {
+        pulse.clear(PULSE_KEY);
+      }
+    } else if (channel === 'ai-progress' || channel === 'ai-render-progress') {
+      const pct = Number.isFinite(payload.percent) ? Math.max(0, Math.min(100, payload.percent)) : null;
+      pulse.emit(PULSE_KEY, {
+        id: `kaneclip-ai-${payload.id || 'render'}`,
+        app: 'Montage',
+        title: 'Rendu IA Montage',
+        detail: payload.text || (pct !== null ? `${Math.round(pct)} %` : 'Traitement IA…'),
+        progress: pct !== null ? pct / 100 : null,
+        eta_s: Number.isFinite(payload.eta_s) ? Math.round(payload.eta_s) : null,
+        output_path: payload.outputPath || payload.output || null,
+        accent: PULSE_ACCENT,
+        ttl_s: 45,
+      });
+    } else if (channel === 'ai-done') {
+      if (payload.ok && !payload.canceled && (payload.outputPath || payload.out)) {
+        const out = payload.outputPath || payload.out;
+        pulse.finish(PULSE_KEY, {
+          id: `kaneclip-ai-${payload.id || 'render'}`,
+          app: 'Montage',
+          title: 'Rendu IA terminé',
+          detail: path.basename(out),
+          output_path: out,
+          accent: PULSE_ACCENT,
+          ttl_s: 8,
+        });
+      } else {
+        pulse.clear(PULSE_KEY);
+      }
+    }
+  };
   const dir = path.join(__dirname, 'kaneclip');
   let transcription = null;
   const managed = require('./managed-runtimes.cjs')(app.getPath('userData'));
@@ -117,7 +201,17 @@ function setup(getWin, { output, models, pythons, environment } = {}) {
   H('probe', (_e, p) => tools.probe(p));
   H('waveform', (_e, p) => tools.waveform(p));
   H('thumbs', (_e, p, d) => tools.thumbs(p, d));
-  H('job-start', (_e, job) => tools.jobStart(job));
+  H('job-start', (_e, job) => {
+    const r = tools.jobStart(job);
+    if (r && r.ok && r.id != null) {
+      activeJobs.set(r.id, {
+        label: job?.label || 'export',
+        duration: Number(job?.duration) || 0,
+        outputPath: inferFfmpegOutput(job?.args),
+      });
+    }
+    return r;
+  });
   H('find-media', (_e, directory, files) => require(path.join(dir, 'media-relink.cjs')).findFiles(directory, files));
   H('transcribe', async (_e, options = {}) => {
     if (transcription) return { ok: false, error: 'Une transcription est déjà en cours.' };
@@ -199,16 +293,21 @@ function setup(getWin, { output, models, pythons, environment } = {}) {
     await fs.promises.writeFile(f, Buffer.from(data));
     return f;
   });
-  ipcMain.handle('kc-open', (_e, files) => {
+  const openFiles = files => {
     const list = (Array.isArray(files) ? files : [files]).filter(p => typeof p === 'string' && fs.existsSync(p));
-    if (frame && !frame.isDestroyed()) list.forEach(p => send('open-path', p)); else pending.push(...list);
-    return { ok: true, count: list.length, loaded: !!frame };
-  });
+    if (frame && !frame.isDestroyed()) list.forEach(p => rawSend('open-path', p)); else pending.push(...list);
+    return { ok: true, count: list.length, loaded: !!(frame && !frame.isDestroyed()) };
+  };
+  ipcMain.handle('kc-open', (_e, files) => openFiles(files));
   ipcMain.handle('kc-url', () => appUrl + '/index.html');
   ipcMain.handle('kc-stop', event => {
     if (event.senderFrame !== getWin()?.webContents.mainFrame) throw new Error('Réservé à KaneApp');
-    transcription?.abort(); tools.cancelAll(); ai.cancelAll(); aiRender.cancelAll(); return { ok: true };
+    transcription?.abort(); tools.cancelAll(); ai.cancelAll(); aiRender.cancelAll();
+    activeJobs.clear(); pulse.clear(PULSE_KEY);
+    return { ok: true };
   });
+  app.on('will-quit', () => { activeJobs.clear(); pulse.clear(PULSE_KEY); });
+  return { openFiles };
 }
 
 module.exports = { registerScheme, setup };

@@ -8,6 +8,10 @@ const crypto = require('crypto');
 const { execFile } = require('child_process');
 const { app, ipcMain, dialog, shell } = require('electron');
 const { pathToFileURL } = require('url');
+const pulse = require('./kane-pulse.cjs');
+
+const PULSE_KEY = 'kanedlss';
+const PULSE_ACCENT = '#38bdf8';
 
 function setup(getWin, _ctx = {}) {
   const dir = path.join(__dirname, 'kanedlss');
@@ -37,6 +41,7 @@ function setup(getWin, _ctx = {}) {
   let frame = null;
   let activeJob = null;
   let comfy = null;
+  let pulseCtx = { id: 'kanedlss', title: 'Kane DLSS', etaSec: null };
 
   const fromMain = e => {
     const win = getWin();
@@ -77,7 +82,7 @@ function setup(getWin, _ctx = {}) {
     return `~${m} min ${String(rem).padStart(2, '0')} s restant`;
   }
 
-  function makeEtaTracker() {
+  function makeEtaTracker(onSeconds) {
     let startMs = 0;
     let lastMax = 0;
     return (value, max) => {
@@ -85,6 +90,7 @@ function setup(getWin, _ctx = {}) {
       if (!startMs || max !== lastMax || value <= 1) {
         startMs = now;
         lastMax = max;
+        if (onSeconds) onSeconds(null);
         return '';
       }
       const elapsedSec = (now - startMs) / 1000;
@@ -92,6 +98,7 @@ function setup(getWin, _ctx = {}) {
       if (doneSteps <= 0 || elapsedSec < 0.2) return '';
       const secPerStep = elapsedSec / doneSteps;
       const remaining = Math.max(0, (max - value) * secPerStep);
+      if (onSeconds) onSeconds(Math.round(remaining));
       return formatEta(remaining);
     };
   }
@@ -256,8 +263,9 @@ function setup(getWin, _ctx = {}) {
     }
     frame = null;
     setTaskProgress(-1);
+    pulse.clear(PULSE_KEY);
   };
-  app.on('will-quit', () => { if (comfy) try { comfy.shutdown(); } catch {} });
+  app.on('will-quit', () => { pulse.clear(PULSE_KEY); if (comfy) try { comfy.shutdown(); } catch {} });
 
   /* ------------------------------------------------------------------ canaux fenêtre principale */
   ipcMain.handle('kd-url', e => {
@@ -384,6 +392,18 @@ function setup(getWin, _ctx = {}) {
     send('convert-status', payload);
     if (payload && Number.isFinite(payload.percent)) {
       setTaskProgress(payload.percent >= 100 ? -1 : Math.max(0.02, Math.min(0.99, payload.percent / 100)));
+      if (payload.phase !== 'done' && payload.percent < 100) {
+        pulse.emit(PULSE_KEY, {
+          id: pulseCtx.id,
+          app: 'Kane DLSS',
+          title: pulseCtx.title,
+          detail: payload.text || `${Math.round(payload.percent)} %`,
+          progress: Math.max(0, Math.min(1, payload.percent / 100)),
+          eta_s: pulseCtx.etaSec,
+          accent: PULSE_ACCENT,
+          ttl_s: 45,
+        });
+      }
     }
   };
 
@@ -411,6 +431,12 @@ function setup(getWin, _ctx = {}) {
     const workDir = makeTempWorkDir();
     const tempComfyInputs = [];
     activeJob = { abort, workDir };
+    pulseCtx = {
+      id: `kanedlss-convert-${Date.now()}`,
+      title: req.rifeOnly ? `Kane DLSS · RIFE ${Number(req.rifeFps) || ''} i/s` : `Kane DLSS · Upscale ${req.target || ''}`.trim(),
+      etaSec: null,
+    };
+    let pulseDone = false;
 
     let usedComfy = false;
     try {
@@ -438,7 +464,7 @@ function setup(getWin, _ctx = {}) {
           tagRife,
         );
         emitStatus({ phase: 'rife', percent: 8, text: `Démarrage de RIFE IA (${info.fps} → ${rifeFps} i/s)…` });
-        const rifeEta = makeEtaTracker();
+        const rifeEta = makeEtaTracker(s => { pulseCtx.etaSec = s; });
         const outInfo = await interpolateWithRife({
           inputPath: rifeInputPath,
           outputPath: finalOutputPath,
@@ -454,6 +480,8 @@ function setup(getWin, _ctx = {}) {
           abortSignal: abort.signal,
         });
         emitStatus({ phase: 'done', percent: 100, text: `RIFE terminé (${rifeFps} i/s) !` });
+        pulseDone = true;
+        pulse.finish(PULSE_KEY, { id: pulseCtx.id, app: 'Kane DLSS', title: pulseCtx.title, detail: path.basename(finalOutputPath), output_path: finalOutputPath, accent: PULSE_ACCENT, ttl_s: 8 });
         return { outputPath: finalOutputPath, info: outInfo };
       }
 
@@ -526,7 +554,7 @@ function setup(getWin, _ctx = {}) {
 
           const promptId = await eng.queuePrompt(graph, clientId);
           send('engine-log', `[Multi-Zones] ${label} lancé (denoise=${denoise}, LoRA=${strength}) : ${promptId}`);
-          const passEta = makeEtaTracker();
+          const passEta = makeEtaTracker(s => { pulseCtx.etaSec = s; });
           const hist = await waitForComfyPrompt(promptId, clientId, ev => {
             if (ev.type === 'preview') {
               send('live-preview', { dataUrl: ev.dataUrl, mime: ev.mime || 'image/jpeg' });
@@ -703,6 +731,8 @@ function setup(getWin, _ctx = {}) {
         }
 
         emitStatus({ phase: 'done', percent: 100, text: 'Conversion Multi-Zones terminée !' });
+        pulseDone = true;
+        pulse.finish(PULSE_KEY, { id: pulseCtx.id, app: 'Kane DLSS', title: pulseCtx.title, detail: path.basename(finalOutputPath), output_path: finalOutputPath, accent: PULSE_ACCENT, ttl_s: 8 });
         return { outputPath: finalOutputPath, info: outInfo };
       }
 
@@ -776,7 +806,7 @@ function setup(getWin, _ctx = {}) {
       const promptId = await eng.queuePrompt(graph, clientId);
       send('engine-log', `[Kane DLSS] Job ComfyUI lancé : ${promptId}`);
 
-      const convEta = makeEtaTracker();
+      const convEta = makeEtaTracker(s => { pulseCtx.etaSec = s; });
       const historyEntry = await waitForComfyPrompt(promptId, clientId, ev => {
         if (ev.type === 'preview') {
           send('live-preview', { dataUrl: ev.dataUrl, mime: ev.mime || 'image/jpeg' });
@@ -841,10 +871,13 @@ function setup(getWin, _ctx = {}) {
       }
 
       emitStatus({ phase: 'done', percent: 100, text: 'Conversion terminée !' });
+      pulseDone = true;
+      pulse.finish(PULSE_KEY, { id: pulseCtx.id, app: 'Kane DLSS', title: pulseCtx.title, detail: path.basename(finalOutputPath), output_path: finalOutputPath, accent: PULSE_ACCENT, ttl_s: 8 });
       return { outputPath: finalOutputPath, info: outInfo };
     } finally {
       activeJob = null;
       setTaskProgress(-1);
+      if (!pulseDone) pulse.clear(PULSE_KEY);
       for (const f of tempComfyInputs) { try { fs.unlinkSync(f); } catch {} }
       try { fs.rmSync(workDir, { recursive: true, force: true }); } catch {}
       if (usedComfy && req.autoFreeVram !== false) {
@@ -876,6 +909,8 @@ function setup(getWin, _ctx = {}) {
     const workDir = makeTempWorkDir();
     const tempComfyInputs = [];
     activeJob = { abort, workDir };
+    pulseCtx = { id: `kanedlss-gen-${Date.now()}`, title: 'Kane DLSS · Génération FL2VA', etaSec: null };
+    let pulseDone = false;
     let usedComfy = false;
 
     try {
@@ -945,7 +980,7 @@ function setup(getWin, _ctx = {}) {
       const promptId = await eng.queuePrompt(graph, clientId);
       send('engine-log', `[FL2VA] Job lancé (seed=${noiseSeed}, ${width}×${height}, ${length} img) : ${promptId}`);
 
-      const genEta = makeEtaTracker();
+      const genEta = makeEtaTracker(s => { pulseCtx.etaSec = s; });
       const historyEntry = await waitForComfyPrompt(promptId, clientId, ev => {
         if (ev.type === 'preview') {
           send('live-preview', { dataUrl: ev.dataUrl, mime: ev.mime || 'image/jpeg' });
@@ -976,10 +1011,13 @@ function setup(getWin, _ctx = {}) {
 
       const outInfo = await probeVideo(finalOutputPath);
       emitStatus({ phase: 'done', percent: 100, text: 'Génération FL2VA terminée !' });
+      pulseDone = true;
+      pulse.finish(PULSE_KEY, { id: pulseCtx.id, app: 'Kane DLSS', title: pulseCtx.title, detail: path.basename(finalOutputPath), output_path: finalOutputPath, accent: PULSE_ACCENT, ttl_s: 8 });
       return { outputPath: finalOutputPath, info: outInfo, seed: noiseSeed };
     } finally {
       activeJob = null;
       setTaskProgress(-1);
+      if (!pulseDone) pulse.clear(PULSE_KEY);
       for (const f of tempComfyInputs) { try { fs.unlinkSync(f); } catch {} }
       try { fs.rmSync(workDir, { recursive: true, force: true }); } catch {}
       if (usedComfy && req.autoFreeVram !== false && !req.keepVramForChain) {

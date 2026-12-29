@@ -288,8 +288,19 @@
       // Ouvertures dans l'ordre d'arrivée ; « Envoyer vers le Studio » (Kane Explorer) attend que l'image soit ouverte
       let opening = Promise.resolve();
       const queue = fn => { opening = opening.then(fn).catch(() => {}); };
+      const openInMontage = async files => {
+        const list = (Array.isArray(files) ? files : [files]).filter(Boolean);
+        if (!list.length || !KS.suite || typeof KS.suite.openVideo !== 'function') return;
+        await KS.suite.openVideo();
+        for (const p of list) {
+          if (/\.kcp$/i.test(p) && KS.native.kcOpen) await KS.native.kcOpen([p]);
+          else if (KS.ws && typeof KS.ws.request === 'function') await KS.ws.request('video', 'add', { path: p });
+          else if (KS.native.kcOpen) await KS.native.kcOpen([p]);
+        }
+      };
       KS.native.onOpenPath(p => queue(() => KS.io.openPath(p)));
       if (KS.native.onOpenStudio) KS.native.onOpenStudio(t => queue(() => KS.cmd.sendToStudio(t)));
+      if (KS.native.onOpenMontage) KS.native.onOpenMontage(files => queue(() => openInMontage(files)));
       // « Essayer » de Lora Studio : le LoRA et son déclencheur vont dans l'invite de Créer
       KS.native.onAddPrompt?.(t => queue(() => KS.studioApi.addToPrompt(t)));
       KS.native.pendingPrompt?.().then(t => { if (t) queue(() => KS.studioApi.addToPrompt(t)); }).catch(() => {});
@@ -297,6 +308,7 @@
         list.forEach(p => queue(() => KS.io.openPath(p)));
         if (list.length && KS.native.getPendingStudio) KS.native.getPendingStudio().then(t => { if (t) queue(() => KS.cmd.sendToStudio(t)); });
       });
+      KS.native.getPendingMontage?.().then(list => { if (list && list.length) queue(() => openInMontage(list)); }).catch(() => {});
     } else {
       window.addEventListener('beforeunload', e => { if (KS.state.docs.some(d => d.dirty)) { e.preventDefault(); e.returnValue = ''; } });
     }

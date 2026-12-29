@@ -166,11 +166,13 @@ contextBridge.exposeInMainWorld('ksNative', {
   onOpenPath: fn => ipcRenderer.on('open-path', (_e, p) => fn(p)),
   // Kane Explorer « Envoyer vers KaneApp → Img2Img… » : onglet du Studio IA où envoyer l'image ouverte
   onOpenStudio: fn => ipcRenderer.on('open-studio', (_e, t) => fn(t)),
+  onOpenMontage: fn => ipcRenderer.on('open-montage', (_e, files) => fn(files)),
   onAddPrompt: fn => ipcRenderer.on('add-prompt', (_e, t) => fn(t)),
   pendingPrompt: () => ipcRenderer.invoke('pending-prompt'),
   loraTrainingRunning: () => ipcRenderer.invoke('lora-training-running'),
   openLoraStudio: () => ipcRenderer.invoke('open-lora-studio'),
   getPendingStudio: () => ipcRenderer.invoke('get-pending-studio'),
+  getPendingMontage: () => ipcRenderer.invoke('get-pending-montage'),
   onCloseRequest: fn => ipcRenderer.on('close-request', () => fn()),
   aiStatus: () => ipcRenderer.invoke('ai-status'),
   aiDownload: id => ipcRenderer.invoke('ai-download', id),

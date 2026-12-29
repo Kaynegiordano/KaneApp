@@ -4,6 +4,7 @@
 // (fenêtre masquée ou réduite) ; la lecture ponctuelle reste le repli.
 'use strict';
 const { execFile, spawn } = require('node:child_process');
+const fs = require('node:fs');
 const path = require('node:path');
 
 const QUERY = ['--query-gpu=index,name,memory.used,memory.total', '--format=csv,noheader,nounits'];
@@ -93,13 +94,60 @@ module.exports.parseMemory = parseMemory;
 // - carte presque pleine et prise par d'autres que le Studio ;
 // - ou le pilote compte moins que le moteur plus son contexte CUDA : une partie du Studio est déjà partie en RAM (le
 //   Studio entier sur la carte, le pilote compte au moins sa mémoire + ~1,3 Go : contexte, Windows).
-const STUDIO_YIELD = { freeMb: 1500, othersMb: 1500, contextMb: 600, idleMs: 60000 };
-function studioShouldYield(mem, driver, idleMs) {
-  if (!mem?.cuda || !driver || !(idleMs >= STUDIO_YIELD.idleMs)) return false;
+const STUDIO_YIELD = { freeMb: 1500, othersMb: 1500, contextMb: 600, idleMs: 60000, gameIdleMs: 15000 };
+
+function pidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try { process.kill(pid, 0); return true; }
+  catch (e) { return e && e.code === 'EPERM'; }
+}
+
+function sessionStatePath() {
+  if (process.env.KANEOS_SESSION_STATE) return process.env.KANEOS_SESSION_STATE;
+  const local = process.env.LOCALAPPDATA;
+  if (!local) return null;
+  return path.join(local, 'KaneOS', 'session_state.json');
+}
+
+const SESSION_MAX_AGE_S = 600;
+
+// Lit l'état de session publié par KaneBar (%LOCALAPPDATA%\KaneOS\session_state.json).
+// Repli autonome total (null) si le fichier est absent, périmé (>10 min), corrompu ou si le jeu annoncé ne tourne plus.
+function readSessionState(filePath) {
+  const target = filePath || sessionStatePath();
+  if (!target) return null;
+  let st, raw;
+  try {
+    st = fs.statSync(target);
+    if ((Date.now() - st.mtimeMs) / 1000 > SESSION_MAX_AGE_S) return null;
+    raw = fs.readFileSync(target, 'utf8');
+  } catch { return null; }
+  let data;
+  try { data = JSON.parse(raw); } catch { return null; }
+  if (!data || typeof data !== 'object') return null;
+  const modeRaw = String(data.mode || '').trim().toLowerCase();
+  const mode = modeRaw === 'jeu' ? 'gaming' : modeRaw === 'confort' ? 'comfort' : modeRaw;
+  const gamePid = Number.isInteger(data.game_pid) ? data.game_pid : null;
+  const tsRaw = Number(data.ts ?? data.timestamp ?? data.updated_at ?? 0);
+  const ts = Number.isFinite(tsRaw) && tsRaw > 1e12 ? Math.floor(tsRaw / 1000) : (Number.isFinite(tsRaw) ? Math.floor(tsRaw) : 0);
+  if (ts > 0 && Math.floor(Date.now() / 1000) - ts > SESSION_MAX_AGE_S) return null;
+  // Garde-fou anti-fichier orphelin : si un PID de jeu est annoncé mais terminé, on ignore l'état gaming.
+  if (mode === 'gaming' && gamePid && !pidAlive(gamePid)) return null;
+  return { mode, game_exe: data.game_exe || data.active_game || null, game_pid: gamePid, ts };
+}
+
+function studioShouldYield(mem, driver, idleMs, session) {
+  if (!mem?.cuda || !driver) return false;
+  if (mem.busy) return false;
   const devs = Array.isArray(driver.devices) && driver.devices.length > 1 ? driver.devices : null;
   const pick = devs ? (devs.find(d => d.index === mem.device) || devs.reduce((a, b) => (b.used > a.used ? b : a), devs[0])) : driver;
   const engine = +mem.engine || 0, used = +pick.used, total = +pick.total;
   if (!(total > 0) || !Number.isFinite(used) || engine < 1000) return false;        // modèle déjà déchargé
+  const sess = session !== undefined ? session : readSessionState();
+  if (sess && sess.mode === 'gaming' && idleMs >= STUDIO_YIELD.gameIdleMs) {
+    return true;
+  }
+  if (!(idleMs >= STUDIO_YIELD.idleMs)) return false;
   const evicted = used < engine + STUDIO_YIELD.contextMb;
   const others = used - engine - STUDIO_YIELD.contextMb;
   const crowded = total - used < STUDIO_YIELD.freeMb && others >= STUDIO_YIELD.othersMb;
@@ -107,3 +155,4 @@ function studioShouldYield(mem, driver, idleMs) {
 }
 module.exports.studioShouldYield = studioShouldYield;
 module.exports.STUDIO_YIELD = STUDIO_YIELD;
+module.exports.readSessionState = readSessionState;
